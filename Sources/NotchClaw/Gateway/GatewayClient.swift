@@ -47,7 +47,29 @@ enum ConnectionState: Equatable {
     var isConnected: Bool { self == .connected }
 }
 
-/// WebSocket operator client for an OpenClaw gateway (protocol v4).
+/// Who a connection presents itself as. NotchClaw runs two: the operator (chat, controls)
+/// and, with visual intelligence on, a node that lets the agent see the screen.
+struct ConnectionProfile {
+    var role: String
+    var clientMode: String
+    var scopes: [String]
+    var caps: [String]
+    var commands: [String]?
+    var permissions: [String: Bool]?
+    var displayName: String
+    /// Namespaces the persisted device token and paired flag, so each role keeps its own.
+    var storageKey: String
+
+    static let operatorProfile = ConnectionProfile(
+        role: "operator", clientMode: "ui",
+        scopes: ["operator.read", "operator.write", "operator.approvals"],
+        // `tool-events` opts in to live tool progress; `chat-only-assistant-text` skips the duplicate
+        // assistant-text agent stream (NotchClaw renders reply text from `chat` only).
+        caps: ["usage-refreshing", "exec-approvals", "tool-events", "chat-only-assistant-text"],
+        displayName: "NotchClaw", storageKey: "")
+}
+
+/// WebSocket client for an OpenClaw gateway (protocol v4), as an operator or a node.
 ///
 /// Handles the challenge/connect handshake with a signed device identity,
 /// request/response correlation, event fan-out, tick watchdog, and fast
@@ -57,12 +79,10 @@ enum ConnectionState: Equatable {
 final class GatewayClient {
     static let protocolVersion: Int64 = 4
     static let clientId = "openclaw-macos"
-    static let clientMode = "ui"
-    static let role = "operator"
-    static let scopes = ["operator.read", "operator.write", "operator.approvals"]
-    /// `tool-events` opts in to live tool progress; `chat-only-assistant-text` skips the duplicate
-    /// assistant-text agent stream (NotchClaw renders reply text from `chat` only).
-    static let caps = ["usage-refreshing", "exec-approvals", "tool-events", "chat-only-assistant-text"]
+
+    @ObservationIgnored private(set) var profile: ConnectionProfile
+    /// Largest image the gateway accepts on `chat.send` (`policy.attachments.maxImageBytes`).
+    private(set) var maxImageBytes: Int?
 
     private(set) var state: ConnectionState = .idle
     private(set) var serverVersion: String?
@@ -84,9 +104,11 @@ final class GatewayClient {
     @ObservationIgnored private var adminProbeTask: Task<Void, Never>?
     /// Whether this gateway has accepted this device before (persisted per gateway URL).
     private var wasPairedBefore: Bool {
-        get { UserDefaults.standard.bool(forKey: "paired:" + gatewayKey) }
-        set { UserDefaults.standard.set(newValue, forKey: "paired:" + gatewayKey) }
+        get { UserDefaults.standard.bool(forKey: "paired:" + tokenKey) }
+        set { UserDefaults.standard.set(newValue, forKey: "paired:" + tokenKey) }
     }
+    /// Where this role's device token is stored (the operator keeps the original per-URL key).
+    private var tokenKey: String { profile.storageKey + gatewayKey }
 
     @ObservationIgnored var onEvent: ((String, JSON) -> Void)?
     @ObservationIgnored var onConnected: (() -> Void)?
@@ -111,7 +133,8 @@ final class GatewayClient {
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
 
-    init(store: SecureStore = .shared) {
+    init(profile: ConnectionProfile = .operatorProfile, store: SecureStore = .shared) {
+        self.profile = profile
         self.store = store
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = false
@@ -155,6 +178,19 @@ final class GatewayClient {
     }
 
     var hasAdmin: Bool { grantedScopes.contains(Self.adminScope) }
+
+    /// Changes what this connection advertises (e.g. a node's permissions); reconnects if it changed.
+    func updateProfile(_ change: (inout ConnectionProfile) -> Void) {
+        var next = profile
+        change(&next)
+        let changed = next.caps != profile.caps || next.commands != profile.commands
+            || next.permissions != profile.permissions || next.displayName != profile.displayName
+        profile = next
+        if changed { reconnectNow(reason: "profile changed") }
+    }
+
+    /// The device id this connection signs as.
+    var deviceId: String { store.identity.deviceId }
 
     func stop() {
         wantsConnection = false
@@ -252,14 +288,14 @@ final class GatewayClient {
 
     /// Base scopes plus admin when requested, unless an admin upgrade is still awaiting approval.
     private func currentScopes() -> [String] {
-        guard requestAdmin else { return Self.scopes }
-        if case .pending = adminAccess { return Self.scopes }
-        return Self.scopes + [Self.adminScope]
+        guard requestAdmin else { return profile.scopes }
+        if case .pending = adminAccess { return profile.scopes }
+        return profile.scopes + [Self.adminScope]
     }
 
     private func connectParams(nonce: String, signedAt: Int64, scopes: [String], recordAuth: Bool = true) -> JSON {
         let identity = store.identity
-        let stored = store.deviceToken(for: gatewayKey)
+        let stored = store.deviceToken(for: tokenKey)
         let authToken = token.nonEmpty ?? stored?.token
         if recordAuth { usedStoredDeviceToken = token.nonEmpty == nil && stored != nil }
 
@@ -268,25 +304,29 @@ final class GatewayClient {
             "maxProtocol": .int(Self.protocolVersion),
             "client": [
                 "id": .string(Self.clientId),
-                "displayName": "NotchClaw",
+                "displayName": .string(profile.displayName),
                 "version": .string(AppInfo.version),
                 "platform": "macos",
                 "deviceFamily": "Mac",
-                "mode": .string(Self.clientMode),
+                "mode": .string(profile.clientMode),
                 "instanceId": .string(InstanceID.value),
             ],
-            "role": .string(Self.role),
+            "role": .string(profile.role),
             "scopes": JSON(scopes),
-            "caps": JSON(Self.caps),
+            "caps": JSON(profile.caps),
             "locale": .string(Locale.preferredLanguages.first ?? "en-US"),
             "userAgent": .string("NotchClaw/\(AppInfo.version)"),
         ]
+        if let commands = profile.commands { params["commands"] = JSON(commands) }
+        if let permissions = profile.permissions {
+            params["permissions"] = .object(permissions.mapValues { .bool($0) })
+        }
         if let authToken {
             params["auth"] = ["token": .string(authToken)]
         }
         let payload = DeviceAuthPayload.v2(
-            deviceId: identity.deviceId, clientId: Self.clientId, clientMode: Self.clientMode,
-            role: Self.role, scopes: scopes, signedAtMs: signedAt, token: authToken, nonce: nonce)
+            deviceId: identity.deviceId, clientId: Self.clientId, clientMode: profile.clientMode,
+            role: profile.role, scopes: scopes, signedAtMs: signedAt, token: authToken, nonce: nonce)
         if let signature = identity.sign(payload), let publicKey = identity.publicKeyBase64Url {
             params["device"] = [
                 "id": .string(identity.deviceId),
@@ -305,6 +345,7 @@ final class GatewayClient {
         if let ms = hello["policy"]?["tickIntervalMs"]?.double, ms > 0 {
             tickInterval = ms / 1000
         }
+        maxImageBytes = hello["policy"]?["attachments"]?["maxImageBytes"]?.double.map { Int($0) }
         if grantedScopes.contains(Self.adminScope) {
             adminAccess = .granted
             adminProbeTask?.cancel()
@@ -320,7 +361,7 @@ final class GatewayClient {
                 StoredDeviceToken(
                     token: deviceToken, scopes: grantedScopes, deviceId: store.identity.deviceId,
                     updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000)),
-                for: gatewayKey)
+                for: tokenKey)
         }
     }
 
@@ -348,7 +389,7 @@ final class GatewayClient {
         if detail.hasPrefix("AUTH_") || gwError?.code == "UNAUTHORIZED" || detail.hasPrefix("DEVICE_AUTH") {
             if usedStoredDeviceToken {
                 // Stale device token: forget it and retry once with whatever is configured.
-                store.setDeviceToken(nil, for: gatewayKey)
+                store.setDeviceToken(nil, for: tokenKey)
                 usedStoredDeviceToken = false
                 scheduleReconnect(after: 0.25)
                 return
@@ -565,7 +606,7 @@ final class GatewayClient {
             }
             guard let (nonce, ts) = challenge else { return .failed }
             let id = UUID().uuidString
-            let params = connectParams(nonce: nonce, signedAt: ts, scopes: Self.scopes + [Self.adminScope], recordAuth: false)
+            let params = connectParams(nonce: nonce, signedAt: ts, scopes: profile.scopes + [Self.adminScope], recordAuth: false)
             let request: JSON = ["type": "req", "id": .string(id), "method": "connect", "params": params]
             try await ws.send(.string(String(decoding: try request.encoded(), as: UTF8.self)))
             while true {

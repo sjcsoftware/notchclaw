@@ -66,6 +66,10 @@ final class AppSettings {
     /// Fine-tuning for the minimized notch, in points, relative to the detected hardware notch.
     /// Ask the gateway for `operator.admin` (needed for New session and Compact).
     var requestAdminAccess: Bool { didSet { defaults.set(requestAdminAccess, forKey: "requestAdminAccess") } }
+    /// Lets NotchClaw and the agent read the screen when asked (on by default; off for privacy).
+    var visualIntelligence: Bool { didSet { defaults.set(visualIntelligence, forKey: "visualIntelligence") } }
+    /// Attach the screen automatically when a message refers to it.
+    var autoAttachScreen: Bool { didSet { defaults.set(autoAttachScreen, forKey: "autoAttachScreen") } }
     var notchWidthAdjust: Double { didSet { defaults.set(notchWidthAdjust, forKey: "notchWidthAdjust") } }
     var notchHeightAdjust: Double { didSet { defaults.set(notchHeightAdjust, forKey: "notchHeightAdjust") } }
 
@@ -90,6 +94,8 @@ final class AppSettings {
         showMenuBarIcon = defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true
         hapticFeedback = defaults.object(forKey: "hapticFeedback") as? Bool ?? true
         requestAdminAccess = defaults.object(forKey: "requestAdminAccess") as? Bool ?? false
+        visualIntelligence = defaults.object(forKey: "visualIntelligence") as? Bool ?? true
+        autoAttachScreen = defaults.object(forKey: "autoAttachScreen") as? Bool ?? true
         notchWidthAdjust = defaults.object(forKey: "notchWidthAdjust") as? Double ?? 0
         notchHeightAdjust = defaults.object(forKey: "notchHeightAdjust") as? Double ?? 0
     }

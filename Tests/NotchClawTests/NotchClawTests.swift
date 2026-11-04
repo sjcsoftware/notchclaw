@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import Testing
@@ -360,5 +361,222 @@ struct UpdaterTests {
         #expect(UpdateRelease.parseDigest("sha256:\(hex.uppercased())") == hex)
         #expect(UpdateRelease.parseDigest("not-a-hash  file.dmg") == nil)
         #expect(UpdateRelease.parseDigest("") == nil)
+    }
+}
+
+struct VisualIntelligenceTests {
+    private func snapshot(text: String = "Hello world", app: String? = "Safari", title: String? = "Docs") -> ScreenSnapshot {
+        ScreenSnapshot(
+            imageData: Data([0xFF, 0xD8, 0xFF, 0xD9]), format: "jpeg", width: 1600, height: 1000,
+            displayIndex: 0, displayCount: 2, displayName: "Built-in Retina Display",
+            appName: app, windowTitle: title, text: text, capturedAt: Date(timeIntervalSince1970: 1_700_000_000))
+    }
+
+    @Test func testScreenIntentRecognizesScreenQuestions() {
+        let yes = [
+            "what's this error?", "What is this", "summarize this page", "can you translate this for me",
+            "translate", "Translate to English", "summarize please", "tl;dr", "what am I looking at",
+            "explain this chart", "is there a typo on my screen", "read this email and draft a reply",
+            "what does this mean", "fix this code", "who is in this photo", "how do I fix this",
+            "이거 번역해줘", "화면에 뭐가 있어?", "이 페이지 요약해줘", "번역", "이게 뭐야", "요약해줘",
+            "これを翻訳して", "画面を説明して", "这个是什么意思", "翻译一下",
+        ]
+        for text in yes { #expect(ScreenIntent.refersToScreen(text), "should share for: \(text)") }
+    }
+
+    @Test func testScreenIntentLeavesOrdinaryMessagesAlone() {
+        let no = [
+            "hello", "what's the weather tomorrow?", "set a reminder for 5pm", "write me a poem about cats",
+            "summarize our conversation so far", "translate what you just said into Korean",
+            "explain that again more simply", "explain it", "is this apple ripe if it's soft",
+            "/new", "/compact", "translate \"good morning\" into French and Spanish please",
+            "summarize this: The quarterly report shows revenue grew 12 percent while costs fell.",
+            "what is the capital of France", "who is the CEO of Apple", "this app idea sounds fun, right?",
+            "오늘 날씨 어때?", "우리 대화 요약해줘", "안녕",
+            "what's this week's schedule look like", "read me a story",
+        ]
+        for text in no { #expect(!ScreenIntent.refersToScreen(text), "should not share for: \(text)") }
+    }
+
+    @Test func testScreenContextRoundTripsThroughHistory() throws {
+        let block = ScreenContext.block(for: snapshot(text: "Line one\nLine two", title: "A \"quoted\" title"))
+        #expect(block.hasPrefix("<notchclaw-screen app=\"Safari — A &quot;quoted&quot; title\">"))
+        #expect(block.contains("<ocr>\nLine one\nLine two\n</ocr>"))
+        #expect(block.hasSuffix("</notchclaw-screen>"))
+        let sent = block + "\n\n" + AgentSession.markdownInstruction + "\n\nwhat's this?"
+        let stripped = try #require(ScreenContext.strip(sent))
+        #expect(stripped.sharedApp == "Safari — A \"quoted\" title")
+        #expect(MessageText.stripInstruction(stripped.text) == "what's this?")
+
+        let history: JSON = ["messages": [["role": "user", "content": [["type": "text", "text": .string(sent)]]]]]
+        let items = AgentSession.historyItems(from: history, page: 0)
+        #expect(items.count == 1)
+        #expect(items[0].text == "what's this?")
+        #expect(items[0].screen == ScreenShare(state: .attached, app: "Safari — A \"quoted\" title"))
+    }
+
+    @Test func testScreenContextOmitsEmptyOCRAndTruncatesLongText() {
+        #expect(!ScreenContext.block(for: snapshot(text: "")).contains("<ocr>"))
+        let long = String(repeating: "word ", count: 2000)
+        let block = ScreenContext.block(for: snapshot(text: long), ocrLimit: 100)
+        #expect(block.contains("[…truncated]"))
+        #expect(block.count < 1200)
+        #expect(ScreenContext.strip("plain message") == nil)
+    }
+
+    @Test func testUnknownAppIsNotReportedAsShared() throws {
+        let block = ScreenContext.block(for: snapshot(app: nil, title: nil))
+        #expect(try #require(ScreenContext.strip(block + "\n\nhi")).sharedApp == nil)
+    }
+
+    @Test func testAttachmentMatchesChatSendShape() {
+        let attachment = AgentSession.attachment(for: snapshot())
+        #expect(attachment["type"]?.string == "image")
+        #expect(attachment["mimeType"]?.string == "image/jpeg")
+        #expect(attachment["fileName"]?.string == "screen.jpg")
+        #expect(attachment["content"]?.string == Data([0xFF, 0xD8, 0xFF, 0xD9]).base64EncodedString())
+        #expect(attachment["width"]?.int == 1600)
+    }
+
+    @Test func testInvokePayloadSatisfiesSnapshotAndToolResultContracts() throws {
+        let payload = ScreenNode.invokePayload(snapshot(text: "Bonjour le monde"))
+        // OpenClaw's ScreenSnapshotResult
+        #expect(payload["format"]?.string == "jpeg")
+        let base64 = try #require(payload["base64"]?.string)
+        #expect(!base64.isEmpty)
+        #expect(payload["width"]?.int == 1600)
+        #expect(payload["capturedAtMs"]?.int == 1_700_000_000_000)
+        // Agent tool result: { content: [text, image] }
+        let content = try #require(payload["content"]?.array)
+        #expect(content.count == 2)
+        #expect(content[0]["type"]?.string == "text")
+        let text = try #require(content[0]["text"]?.string)
+        #expect(text.contains("Bonjour le monde"))
+        #expect(text.contains("Safari — Docs"))
+        #expect(text.contains("Display 1 of 2"))
+        #expect(content[1]["type"]?.string == "image")
+        #expect(content[1]["data"]?.string == base64)
+        #expect(content[1]["mimeType"]?.string == "image/jpeg")
+    }
+
+    @Test func testToolAndSkillDescriptorsFollowTheProtocol() throws {
+        let tool = ScreenNode.toolDescriptor
+        let name = try #require(tool["name"]?.string)
+        #expect(name.range(of: "^[A-Za-z][A-Za-z0-9_-]{0,63}$", options: .regularExpression) != nil)
+        #expect(tool["command"]?.string == ScreenNode.command)
+        #expect(tool["pluginId"]?.string?.isEmpty == false)
+        #expect(tool["parameters"]?["type"]?.string == "object")
+        // Only fields OpenClaw's screen.snapshot params accept.
+        let properties = Set(tool["parameters"]?["properties"]?.object?.keys.map { $0 } ?? [])
+        #expect(properties.isSubset(of: ["executionId", "screenIndex", "maxWidth", "quality", "format"]))
+
+        let skill = ScreenNode.skillDescriptor
+        let skillName = try #require(skill["name"]?.string)
+        #expect(skillName.range(of: "^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$", options: .regularExpression) != nil)
+        let content = try #require(skill["content"]?.string)
+        #expect(content.hasPrefix("---\nname: \(skillName)\n"))
+        #expect(content.count < 65_536)
+        #expect((skill["description"]?.string?.count ?? 0) <= 1024)
+        #expect(content.contains(ScreenNode.toolName))
+    }
+
+    @Test func testNodeProfileDeclaresOnlyTheDefaultAllowedScreenCommand() {
+        let profile = ScreenNode.profile(screenRecording: true)
+        #expect(profile.role == "node")
+        #expect(profile.clientMode == "node")
+        #expect(profile.scopes.isEmpty)
+        #expect(profile.commands == ["screen.snapshot"])
+        #expect(profile.caps == ["screen"])
+        #expect(profile.permissions == ["screenRecording": true])
+        #expect(profile.storageKey != ConnectionProfile.operatorProfile.storageKey)
+    }
+
+    @Test func testSnapshotParamsParsing() {
+        let defaults = ScreenNode.options(fromParamsJSON: nil)
+        #expect(defaults.screenIndex == nil)
+        #expect(defaults.maxWidth == 1600)
+        let parsed = ScreenNode.options(fromParamsJSON: #"{"screenIndex":1,"maxWidth":2400,"quality":80,"format":"png"}"#)
+        #expect(parsed.screenIndex == 1)
+        #expect(parsed.maxWidth == 2400)
+        #expect(abs(parsed.quality - 0.8) < 0.001)
+        #expect(parsed.format == "png")
+        #expect(ScreenNode.options(fromParamsJSON: "not json").maxWidth == 1600)
+        #expect(ScreenNode.options(fromParamsJSON: #"{"screenIndex":-1}"#).screenIndex == nil)
+    }
+
+    @Test func testSurfaceAndPendingRequestParsing() {
+        let me = "dev-1"
+        let approved: JSON = ["nodes": [["nodeId": "other", "commands": ["screen.snapshot"]], ["nodeId": "dev-1", "connected": true, "commands": ["screen.snapshot"]]]]
+        #expect(ScreenNode.surface(from: ScreenNode.ownEntry(in: approved, nodeId: me)) == .approved)
+        let pending: JSON = ["nodes": [["nodeId": "dev-1", "connected": true, "commands": [], "pendingRequestId": "req-9"]]]
+        #expect(ScreenNode.surface(from: ScreenNode.ownEntry(in: pending, nodeId: me)) == .pending(requestId: "req-9"))
+        let hidden: JSON = ["nodes": [["nodeId": "dev-1", "connected": true, "commands": []]]]
+        #expect(ScreenNode.surface(from: ScreenNode.ownEntry(in: hidden, nodeId: me)) == .pending(requestId: nil))
+        #expect(ScreenNode.surface(from: ScreenNode.ownEntry(in: ["nodes": []], nodeId: me)) == .unknown)
+
+        let devices: JSON = ["pending": [["requestId": "a", "deviceId": "x"], ["requestId": "b", "deviceId": "dev-1"]]]
+        #expect(ScreenNode.pendingRequest(in: devices, matching: me, keys: ["deviceId"]) == "b")
+        let nodes: JSON = ["pending": [["requestId": "c", "nodeId": "dev-1"]]]
+        #expect(ScreenNode.pendingRequest(in: nodes, matching: me, keys: ["nodeId", "deviceId"]) == "c")
+        #expect(ScreenNode.pendingRequest(in: ["pending": []], matching: me, keys: ["deviceId"]) == nil)
+    }
+
+    @Test func testOCRLinesReadTopToBottomLeftToRight() {
+        let lines = [
+            OCRLine(text: "right", box: CGRect(x: 0.6, y: 0.80, width: 0.2, height: 0.04)),
+            OCRLine(text: "Title", box: CGRect(x: 0.1, y: 0.90, width: 0.3, height: 0.05)),
+            OCRLine(text: "left", box: CGRect(x: 0.1, y: 0.81, width: 0.2, height: 0.04)),
+            OCRLine(text: "footer", box: CGRect(x: 0.1, y: 0.05, width: 0.2, height: 0.03)),
+        ]
+        #expect(OCRLine.join(lines, limit: 1000) == "Title\nleft   right\nfooter")
+        #expect(OCRLine.join(lines, limit: 12).hasSuffix("[…more text on screen, truncated]"))
+        #expect(OCRLine.join([], limit: 100) == "")
+    }
+
+    @Test func testBestDisplayPicksTheOneShowingMostOfTheWindow() {
+        // Main 1440×900 at origin; external 1920×1080 to its right, top-aligned (AppKit coordinates).
+        let frames = [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: 1440, y: -180, width: 1920, height: 1080)]
+        #expect(ScreenReader.bestDisplay(for: CGRect(x: 100, y: 100, width: 800, height: 600), frames: frames, primaryHeight: 900) == 0)
+        #expect(ScreenReader.bestDisplay(for: CGRect(x: 1600, y: 50, width: 1200, height: 800), frames: frames, primaryHeight: 900) == 1)
+        #expect(ScreenReader.bestDisplay(for: CGRect(x: 1300, y: 0, width: 400, height: 300), frames: frames, primaryHeight: 900) == 1)
+        #expect(ScreenReader.bestDisplay(for: CGRect(x: 9000, y: 9000, width: 10, height: 10), frames: frames, primaryHeight: 900) == nil)
+    }
+
+    @Test func testEncodeDownscalesAndRespectsByteLimit() throws {
+        let width = 2400, height = 1500
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        // Noise so JPEG can't compress it to nothing.
+        for i in 0..<4000 {
+            context.setFillColor(CGColor(red: CGFloat(i % 7) / 7, green: CGFloat(i % 11) / 11, blue: CGFloat(i % 13) / 13, alpha: 1))
+            context.fill(CGRect(x: (i * 37) % width, y: (i * 53) % height, width: 23, height: 17))
+        }
+        let image = try #require(context.makeImage())
+        let plain = try #require(ScreenReader.encode(image, maxWidth: 1600, format: "jpeg", quality: 0.8, maxBytes: nil))
+        #expect(plain.width == 1600)
+        #expect(plain.height == 1000)
+        #expect(plain.data.starts(with: [0xFF, 0xD8]))
+        let capped = try #require(ScreenReader.encode(image, maxWidth: 1600, format: "jpeg", quality: 0.8, maxBytes: plain.data.count / 3))
+        #expect(capped.data.count <= plain.data.count / 3)
+        #expect(capped.width < 1600)
+        let png = try #require(ScreenReader.encode(image, maxWidth: 800, format: "png", quality: 1, maxBytes: nil))
+        #expect(png.data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+    }
+
+    @Test func testWarmUpCoversEnglishAndPreferredLanguages() {
+        #expect(ScreenReader.warmUpLanguages(preferredLanguages: ["ko-KR", "en-US"]) == ["en-US", "ko-KR"])
+        #expect(ScreenReader.warmUpLanguages(preferredLanguages: ["zh-Hant-TW", "ja-JP", "fr-FR"]) == ["en-US", "zh-Hant", "ja-JP"])
+        #expect(ScreenReader.warmUpLanguages(preferredLanguages: ["zh-CN"]) == ["en-US", "zh-Hans"])
+        #expect(ScreenReader.warmUpLanguages(preferredLanguages: ["xx-YY"]) == ["en-US"])
+    }
+
+    @Test func testReadErrorsCarryNodeErrorCodes() {
+        #expect(ScreenReadError.permissionDenied.code == "PERMISSION_DENIED")
+        #expect(ScreenReadError.disabled.code == "DISABLED")
+        let failure = ScreenNode.failure(.permissionDenied)
+        #expect(failure["ok"]?.bool == false)
+        #expect(failure["error"]?["code"]?.string == "PERMISSION_DENIED")
+        #expect(failure["error"]?["message"]?.string?.contains("Screen Recording") == true)
     }
 }

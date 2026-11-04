@@ -20,6 +20,9 @@ struct SettingsView: View {
             VoiceSettings(app: app)
                 .tabItem { Label("Voice", systemImage: "mic") }
                 .tag(AppModel.SettingsTab.voice)
+            ScreenSettings(app: app)
+                .tabItem { Label("Screen", systemImage: "eye") }
+                .tag(AppModel.SettingsTab.screen)
             UpdateSettings(app: app)
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
                 .tag(AppModel.SettingsTab.updates)
@@ -291,6 +294,179 @@ private struct NotchSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Screen (visual intelligence)
+
+private struct ScreenSettings: View {
+    let app: AppModel
+    @State private var permitted = ScreenReader.hasPermission
+    @State private var testing = false
+    @State private var preview: NSImage?
+    @State private var testResult: String?
+    @State private var copied: String?
+
+    private var node: ScreenNode { app.screenNode }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Let NotchClaw read your screen when you ask", isOn: Binding(
+                    get: { app.settings.visualIntelligence }, set: { app.settings.visualIntelligence = $0 }))
+                Toggle("Share the screen automatically when a message refers to it", isOn: Binding(
+                    get: { app.settings.autoAttachScreen }, set: { app.settings.autoAttachScreen = $0 }))
+                    .disabled(!app.settings.visualIntelligence)
+            } header: {
+                Text("Visual intelligence")
+            } footer: {
+                Text("Ask about what's on your screen: “what's this error?”, “summarize this page”, “translate this”. NotchClaw captures the display you're working on (never its own notch), reads its text on-device, and sends both with your message. The eye button in the chat shows when your screen will be shared and lets you change it. Turn this off and nothing is ever captured.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                LabeledContent("Screen Recording") {
+                    Label(permitted ? "Allowed" : "Not allowed",
+                          systemImage: permitted ? "checkmark.circle.fill" : "xmark.circle")
+                        .foregroundStyle(permitted ? .green : .secondary)
+                }
+                HStack {
+                    if !permitted {
+                        Button("Quit & Reopen") { try? AppRelaunch.now() }
+                            .help("macOS applies a new Screen Recording permission after NotchClaw restarts")
+                    }
+                    Spacer()
+                    if !permitted {
+                        Button("Request Access") {
+                            ScreenReader.requestPermission()
+                            permitted = ScreenReader.hasPermission
+                        }
+                    }
+                    Button("Open Privacy Settings") { ScreenReader.openPrivacySettings() }
+                }
+                HStack(alignment: .top, spacing: 12) {
+                    if let preview {
+                        Image(nsImage: preview)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 160, maxHeight: 100)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                            .accessibilityLabel("Preview of the captured screen")
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button(testing ? "Capturing…" : "Test Capture", action: test)
+                            .disabled(testing || !app.settings.visualIntelligence)
+                        if let testResult {
+                            Text(testResult).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
+            } header: {
+                Text("Permission")
+            } footer: {
+                Text("macOS needs Screen Recording permission for NotchClaw. After allowing it, quit and reopen NotchClaw. Because NotchClaw is signed ad hoc, macOS may ask again after an update.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                LabeledContent("Status") { nodeStatus }
+                if !node.approvalCommands.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(app.gateway.hasAdmin
+                             ? "NotchClaw is approving this with its admin access. If it doesn't finish, run on the gateway host:"
+                             : "Approve once on the gateway host, or turn on Admin access in the Gateway tab and NotchClaw approves itself:")
+                            .font(.callout)
+                        ForEach(node.approvalCommands, id: \.self) { command($0) }
+                    }
+                    .padding(.vertical, 2)
+                }
+                LabeledContent("Agent tool") {
+                    Text(ScreenNode.toolName).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                LabeledContent("Skill") {
+                    Text(ScreenNode.skillName).font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                if let last = node.lastAgentRead {
+                    LabeledContent("Last looked") {
+                        Text(last, style: .relative).foregroundStyle(.secondary) + Text(" ago").foregroundStyle(.secondary)
+                    }
+                }
+                if let problem = node.publishError {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("Agent access")
+            } footer: {
+                Text("NotchClaw also joins your gateway as a node with a screen tool and skill, so your agent can look at your screen when it needs to, even from other chats. The notch outline flashes every time it does. Nothing needs configuring in OpenClaw; the gateway only asks you to approve the new node once.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { permitted = ScreenReader.hasPermission }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permitted = ScreenReader.hasPermission
+        }
+    }
+
+    @ViewBuilder
+    private var nodeStatus: some View {
+        switch node.status {
+        case .off:
+            Label("Off", systemImage: "eye.slash").foregroundStyle(.secondary)
+        case .waitingForGateway:
+            Label("Waits for the gateway connection", systemImage: "clock").foregroundStyle(.secondary)
+        case .connecting:
+            Label("Connecting…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+        case .needsDeviceApproval:
+            Label("Waiting for approval of this Mac's node", systemImage: "hourglass").foregroundStyle(.orange)
+        case .needsCommandApproval:
+            Label("Waiting for approval of screen access", systemImage: "hourglass").foregroundStyle(.orange)
+        case .approving:
+            Label("Approving…", systemImage: "checkmark.shield").foregroundStyle(.secondary)
+        case .ready:
+            Label("Ready: your agent can look when needed", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        }
+    }
+
+    private func test() {
+        testing = true
+        testResult = nil
+        let started = Date()
+        Task {
+            defer { testing = false }
+            do {
+                let snapshot = try await app.screenReader.capture()
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                preview = NSImage(data: snapshot.imageData)
+                let words = snapshot.text.split(whereSeparator: \.isWhitespace).count
+                testResult = "Captured \(snapshot.appDescription ?? "the screen") at \(snapshot.width)×\(snapshot.height) and read \(words) words in \(ms) ms."
+            } catch {
+                preview = nil
+                testResult = error.localizedDescription
+            }
+            permitted = ScreenReader.hasPermission
+        }
+    }
+
+    private func command(_ text: String) -> some View {
+        HStack {
+            Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+            Spacer()
+            Button(copied == text ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                copied = text
+            }
+            .controlSize(.small)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
     }
 }
 

@@ -13,11 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMainMenu()
         model.openSettings = { [weak self] in self?.showSettings() }
-        notchController = NotchController(app: model)
+        if !AppInfo.isHeadless { notchController = NotchController(app: model) }
         model.start()
         #if DEBUG
         DebugHooks.install(model)
         #endif
+        if AppInfo.isHeadless { return }
         updateStatusItem()
         observeMenuBarSetting()
         if model.updater.updatedFrom != nil {

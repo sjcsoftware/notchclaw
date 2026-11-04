@@ -10,6 +10,21 @@ struct ChatItem: Identifiable, Equatable {
     var runId: String?
     var isStreaming = false
     var images: [ImageAttachment] = []
+    /// Set on user messages that carried a screenshot of the user's screen.
+    var screen: ScreenShare?
+}
+
+/// A screenshot shared with a user message.
+struct ScreenShare: Equatable {
+    enum State: Equatable {
+        case capturing
+        case attached
+        /// Couldn't capture; the message went without it.
+        case unavailable(String)
+    }
+    var state: State
+    /// "Safari — Page title", when known.
+    var app: String?
 }
 
 /// An image the agent produced (e.g. via `image_generate`), referenced by artifact id or inlined.

@@ -182,7 +182,7 @@ final class Updater {
             defaults.set(current.description, forKey: Self.updatedFromKey)
             phase = .relaunching(version)
             do {
-                try Self.relaunch(target, cleaning: workDir)
+                try AppRelaunch.now(target, cleaning: workDir)
             } catch {
                 throw UpdateError.message("NotchClaw \(version) is installed, but it couldn't restart itself. Quit and reopen NotchClaw.")
             }
@@ -332,21 +332,6 @@ final class Updater {
             try? fm.moveItem(at: backup, to: installed)
             throw UpdateError.message("Couldn't install the new version: \(error.localizedDescription)")
         }
-    }
-
-    /// Starts a tiny shell helper that waits for this process to exit, opens the new app, and
-    /// cleans up the download, then quits.
-    private static func relaunch(_ app: URL, cleaning work: URL) throws {
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let helper = Process()
-        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
-        helper.arguments = [
-            "-c",
-            "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$1\"; /bin/rm -rf \"$2\"",
-            "notchclaw-relaunch", app.path, work.path,
-        ]
-        try helper.run()
-        NSApp.terminate(nil)
     }
 
     @discardableResult

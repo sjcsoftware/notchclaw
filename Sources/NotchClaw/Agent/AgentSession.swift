@@ -53,6 +53,8 @@ final class AgentSession {
     @ObservationIgnored var onNeedsAdmin: (() -> Void)?
     /// Fired when the agent starts producing (or finishes) visible reply text.
     @ObservationIgnored var onAssistantOutput: (() -> Void)?
+    /// Captures the screen for a message that shares it (nil when visual intelligence is off).
+    @ObservationIgnored var captureScreen: ((_ maxBytes: Int?) async throws -> ScreenSnapshot)?
 
     init(gateway: GatewayClient, settings: AppSettings) {
         self.gateway = gateway
@@ -185,10 +187,18 @@ final class AgentSession {
             var text = MessageText.extract(message) ?? ""
             let attachments = role == "assistant" ? MessageText.images(message) : []
             guard !text.isEmpty || !attachments.isEmpty else { continue }
-            if role == "user" { text = MessageText.stripInstruction(text) }
+            var screen: ScreenShare?
+            if role == "user" {
+                if let stripped = ScreenContext.strip(text) {
+                    text = stripped.text
+                    screen = ScreenShare(state: .attached, app: stripped.sharedApp)
+                }
+                text = MessageText.stripInstruction(text)
+            }
             let meta = message["__openclaw"]
             let id = meta?["id"]?.string ?? message["id"]?.string ?? message["messageId"]?.string ?? "h\(page)-\(index)"
             var item = ChatItem(id: id, role: role == "user" ? .user : .assistant, text: text, images: attachments)
+            item.screen = screen
             item.runId = meta?["runId"]?.string
             if let ts = message["timestamp"]?.double ?? message["ts"]?.double {
                 item.date = Date(timeIntervalSince1970: ts > 1e12 ? ts / 1000 : ts)
@@ -218,34 +228,50 @@ final class AgentSession {
 
     // MARK: Sending
 
-    func send(_ raw: String) {
+    /// Sends a message. With `shareScreen`, a screenshot of the user's screen (plus its OCR text)
+    /// goes along so the agent can answer questions about what's on screen.
+    func send(_ raw: String, shareScreen: Bool = false) {
         let text = raw.trimmed
         guard !text.isEmpty else { return }
         guard gateway.state.isConnected else {
             showToast("Not connected — message not sent")
             return
         }
+        let isCommand = text.hasPrefix("/")
+        let capture = isCommand ? nil : (shareScreen ? captureScreen : nil)
         let localId = UUID().uuidString
         let idempotencyKey = UUID().uuidString.lowercased()
-        items.append(ChatItem(id: localId, role: .user, text: text, runId: idempotencyKey))
+        var item = ChatItem(id: localId, role: .user, text: text, runId: idempotencyKey)
+        if capture != nil { item.screen = ScreenShare(state: .capturing) }
+        items.append(item)
         progress = RunProgress(startedAt: Date())
-        activity = .thinking(phase: nil)
+        activity = .thinking(phase: capture == nil ? nil : "Reading your screen")
         attention = nil
 
-        let isCommand = text.hasPrefix("/")
-        let message = (settings.injectMarkdownInstruction && !isCommand)
+        let formatted = (settings.injectMarkdownInstruction && !isCommand)
             ? Self.markdownInstruction + "\n\n" + text
             : text
         Task {
+            var message = formatted
+            var params: [String: JSON] = [
+                "sessionKey": .string(sessionKey),
+                "idempotencyKey": .string(idempotencyKey),
+            ]
+            if let capture {
+                do {
+                    let snapshot = try await capture(gateway.maxImageBytes)
+                    message = ScreenContext.block(for: snapshot) + "\n\n" + formatted
+                    params["attachments"] = [Self.attachment(for: snapshot)]
+                    setScreen(localId, ScreenShare(state: .attached, app: snapshot.appDescription))
+                } catch {
+                    Log.error("Screen capture for message failed: \(error.localizedDescription)")
+                    setScreen(localId, ScreenShare(state: .unavailable(Self.shortReason(error))))
+                }
+                if activity == .thinking(phase: "Reading your screen") { activity = .thinking(phase: nil) }
+            }
+            params["message"] = .string(message)
             do {
-                let ack = try await gateway.request(
-                    "chat.send",
-                    [
-                        "sessionKey": .string(sessionKey),
-                        "message": .string(message),
-                        "idempotencyKey": .string(idempotencyKey),
-                    ],
-                    timeout: 30)
+                let ack = try await gateway.request("chat.send", .object(params), timeout: 45)
                 let runId = ack["runId"]?.text ?? idempotencyKey
                 activeRunId = runId
                 if let index = items.firstIndex(where: { $0.id == localId }) { items[index].runId = runId }
@@ -253,6 +279,31 @@ final class AgentSession {
                 activity = .idle
                 appendError("Couldn't send: \(error.localizedDescription)")
             }
+        }
+    }
+
+    private func setScreen(_ itemId: String, _ screen: ScreenShare) {
+        guard let index = items.firstIndex(where: { $0.id == itemId }) else { return }
+        items[index].screen = screen
+    }
+
+    nonisolated static func attachment(for snapshot: ScreenSnapshot) -> JSON {
+        [
+            "type": "image",
+            "mimeType": .string(snapshot.mimeType),
+            "fileName": .string("screen.\(snapshot.format == "png" ? "png" : "jpg")"),
+            "content": .string(snapshot.base64),
+            "sizeBytes": .int(Int64(snapshot.imageData.count)),
+            "width": .int(Int64(snapshot.width)),
+            "height": .int(Int64(snapshot.height)),
+        ]
+    }
+
+    private nonisolated static func shortReason(_ error: Error) -> String {
+        switch error as? ScreenReadError {
+        case .permissionDenied: return "Screen Recording is off"
+        case .disabled: return "Visual intelligence is off"
+        default: return "Couldn't capture the screen"
         }
     }
 

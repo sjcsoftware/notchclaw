@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 #if DEBUG
 import AppKit
 import SwiftUI
@@ -401,6 +402,129 @@ enum DebugHooks {
                 } catch {
                     print("RPC ERROR \(error)")
                 }
+                fflush(stdout)
+                exit(0)
+            }
+            return
+        }
+        if let png = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_PNG"] {
+            // Renders Settings › Screen offscreen (no window on screen) to a PNG.
+            Task {
+                model.settingsTab = .screen
+                try? await Task.sleep(for: .seconds(3))
+                let view = NSHostingView(rootView: SettingsView(app: model))
+                view.frame = NSRect(x: 0, y: 0, width: 520, height: 820)
+                let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+                window.contentView = view
+                window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+                window.orderFrontRegardless()
+                try? await Task.sleep(for: .seconds(1.5))
+                if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: png))
+                }
+                exit(0)
+            }
+            return
+        }
+        if let png = ProcessInfo.processInfo.environment["NOTCHCLAW_GLOW_DEMO"] {
+            // Shows the edge glow and screenshots it (the demo build lets the glow into captures).
+            Task {
+                guard let screen = NSScreen.main else { exit(1) }
+                model.edgeGlow.begin(on: screen)
+                try? await Task.sleep(for: .seconds(1.2))
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                task.arguments = ["-x", png]
+                try? task.run(); task.waitUntilExit()
+                model.edgeGlow.end()
+                try? await Task.sleep(for: .seconds(2.2))
+                print("after end visible=\(model.edgeGlow.isVisible)")
+                exit(0)
+            }
+            return
+        }
+        if ProcessInfo.processInfo.environment["NOTCHCLAW_CAPTURE_TEST"] != nil {
+            Task {
+                if let wait = ProcessInfo.processInfo.environment["NOTCHCLAW_CAPTURE_WAIT"].flatMap(Double.init) {
+                    try? await Task.sleep(for: .seconds(wait))
+                }
+                let start = Date()
+                print("preflight \(ScreenReader.hasPermission)"); fflush(stdout)
+                do {
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    print("shareable \(content.displays.count) displays in \(Date().timeIntervalSince(start))s"); fflush(stdout)
+                    let snap = try await model.screenReader.capture()
+                    print("glow visible during? end-state now=\(model.edgeGlow.isVisible)")
+                    print("capture \(snap.width)x\(snap.height) \(snap.imageData.count)B app=\(snap.appDescription ?? "-") words=\(snap.text.split(separator: " ").count) in \(Date().timeIntervalSince(start))s")
+                    print(String(snap.text.prefix(400)))
+                    if let linger = ProcessInfo.processInfo.environment["NOTCHCLAW_CAPTURE_LINGER"].flatMap(Double.init) {
+                        try? await Task.sleep(for: .seconds(linger))
+                        let again = try await model.screenReader.capture()
+                        print("second capture words=\(again.text.split(separator: " ").count)")
+                    }
+                } catch { print("error \(error)") }
+                fflush(stdout)
+                exit(0)
+            }
+            return
+        }
+        if let outDir = ProcessInfo.processInfo.environment["NOTCHCLAW_VISION_TEST"] {
+            // Walks visual intelligence against the mock gateway (run it with MOCK_OUT=<outDir>):
+            // node pairing and approval, a screen question from the composer, an agent-initiated
+            // look, and turning the feature off.
+            Task {
+                var last = ""
+                @MainActor func report(_ tag: String) {
+                    let line = "op=\(model.gateway.state) admin=\(model.gateway.hasAdmin) node=\(model.screenNode.status) surface=\(model.screenNode.surface)"
+                    if line != last { print("\(tag) \(line)"); last = line; fflush(stdout) }
+                }
+                @MainActor func waitFor(_ what: String, seconds: Double, _ done: () -> Bool) async -> Bool {
+                    for tick in 0..<Int(seconds * 4) {
+                        if done() { print("OK \(what)"); return true }
+                        report("T\(tick)")
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                    print("TIMEOUT \(what)")
+                    return false
+                }
+                let manual = ProcessInfo.processInfo.environment["NOTCHCLAW_VISION_MANUAL"] != nil
+                _ = await waitFor("operator connected", seconds: 15) { model.gateway.state.isConnected }
+                if manual {
+                    _ = await waitFor("device approval requested", seconds: 15) {
+                        if case .needsDeviceApproval = model.screenNode.status { return true } else { return false }
+                    }
+                    print("COMMANDS \(model.screenNode.approvalCommands)")
+                    FileManager.default.createFile(atPath: outDir + "/approve-device", contents: Data())
+                    _ = await waitFor("surface approval requested", seconds: 20) {
+                        if case .needsCommandApproval = model.screenNode.status { return true } else { return false }
+                    }
+                    print("COMMANDS \(model.screenNode.approvalCommands)")
+                    FileManager.default.createFile(atPath: outDir + "/approve-surface", contents: Data())
+                }
+                guard await waitFor("node ready", seconds: 30, { model.screenNode.status == .ready && model.screenNode.surface == .approved }) else { exit(1) }
+
+                let question = "what's this error on my screen?"
+                print("INTENT \(question) -> \(model.shouldShareScreen(for: question))")
+                model.session.send(question, shareScreen: model.shouldShareScreen(for: question))
+                _ = await waitFor("screen attached", seconds: 15) { model.session.items.contains { $0.screen?.state == .attached } }
+                print("CHIP \(model.session.items.last { $0.role == .user }?.screen.map { "\($0)" } ?? "-")")
+
+                try? await Task.sleep(for: .seconds(2))
+                model.session.send("agent-look please", shareScreen: model.shouldShareScreen(for: "agent-look please"))
+                _ = await waitFor("agent read the screen", seconds: 15) { model.screenNode.lastAgentRead != nil }
+                print("TOAST \(model.session.toast ?? "-") FLASH \(model.notch.isScreenReadFlashing)")
+
+                try? await Task.sleep(for: .seconds(2))
+                model.settings.visualIntelligence = false
+                _ = await waitFor("node off", seconds: 10) { model.screenNode.status == .off && model.screenNode.client.state == .idle }
+                let off = "summarize this page"
+                print("INTENT-OFF \(off) -> \(model.shouldShareScreen(for: off)) override=\(model.shouldShareScreen(for: off, override: true))")
+                model.session.send(off, shareScreen: model.shouldShareScreen(for: off))
+                try? await Task.sleep(for: .seconds(2))
+                model.settings.visualIntelligence = true
+                _ = await waitFor("node back", seconds: 20) { model.screenNode.status == .ready }
+                print("DONE")
                 fflush(stdout)
                 exit(0)
             }

@@ -53,6 +53,13 @@
 
 - Say "set effort to high", "switch model to sonnet", "compact the context", "new session", or "stop".
 
+### Ask about your screen
+
+- Ask "what's this error?", "summarize this page", or "translate this" (typed or spoken). NotchClaw captures the display you're working on, reads its text on-device, and sends both with your message.
+- The eye button in the chat shows when your screen will be shared and lets you change it for each message.
+- While NotchClaw reads your screen, the edges of your screen glow so you always know.
+- Your agent can also look on its own (through the NotchClaw node) when a request needs it, even from other chats. Turn it all off in **Settings › Screen**.
+
 ### Rich replies
 
 <p align="center">
@@ -127,6 +134,14 @@ NotchClaw opens **Settings** on first launch. You can reopen it any time with <k
 
   NotchClaw connects by itself once you approve it. Connections from the same machine (loopback) are approved automatically.
 
+- **Screen permission (visual intelligence)**
+
+  The first time you ask about your screen, macOS asks for **Screen Recording** access. Allow it, then quit and reopen NotchClaw. **Settings › Screen** shows the status and has a **Test Capture** button.
+
+- **NotchClaw node (optional, one-time)**
+
+  So your agent can look at your screen by itself, NotchClaw also joins the gateway as a node. If NotchClaw has **Admin access**, it approves this itself. Otherwise **Settings › Screen** shows the command to run once on the gateway host (`openclaw devices approve …`, then `openclaw nodes approve …`). Questions you ask from the notch work without this step.
+
 - **Voice permissions**
   
   The first time you hold the shortcut, macOS asks for **Microphone** and **Speech Recognition** access. Allow both, then hold the shortcut again.
@@ -143,6 +158,7 @@ NotchClaw opens **Settings** on first launch. You can reopen it any time with <k
 | **Compact** | Summarize old context; the ring shows how full the context window is |
 | **Sessions** | Start a new session, switch to a recent one, or reset the current one (reset needs admin) |
 | Click the usage meter | Choose the 5h, daily, or weekly Codex window |
+| Ask "what's this?", "summarize this page", "translate this" | Share your screen with the question (the 👁 button overrides) |
 | <kbd>Esc</kbd> in chat | Clear the draft, or go back home |
 | Move the pointer away or click elsewhere | Minimize (the 📌 pin in chat keeps it open) |
 

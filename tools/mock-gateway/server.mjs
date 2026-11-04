@@ -2,6 +2,13 @@
 // Validates every request against the official protocol schema, checks the device
 // signature, and streams a canned reply (with an image artifact) for chat.send.
 // Run: npm install && PORT=18799 npm start, then point NotchClaw at ws://127.0.0.1:18799
+//
+// Visual intelligence:
+//   MOCK_OUT=<dir>        save screenshots from chat.send attachments and node.invoke results there
+//   MOCK_NODE_PAIRING=1   make the node wait for device + command-surface approval (approve via
+//                         device.pair.approve / node.pair.approve from an admin operator, or by creating
+//                         $MOCK_OUT/approve-device and $MOCK_OUT/approve-surface)
+//   A chat.send containing "agent-look" makes the mock ask the node for screen.snapshot, like an agent tool call.
 
 import { WebSocketServer } from 'ws';
 import Ajv from 'ajv';
@@ -16,7 +23,24 @@ const methodSchema = { connect: 'ConnectParams', 'chat.send': 'ChatSendParams', 
   'sessions.patch': 'SessionsPatchParams', 'sessions.compact': 'SessionsCompactParams', 'sessions.reset': 'SessionsResetParams',
   'sessions.describe': 'SessionsDescribeParams', 'sessions.messages.subscribe': 'SessionsMessagesSubscribeParams', 'models.list': 'ModelsListParams',
   'exec.approval.resolve': 'ExecApprovalResolveParams', 'artifacts.download': 'ArtifactsDownloadParams', 'sessions.list': 'SessionsListParams', 'sessions.create': 'SessionsCreateParams', 'sessions.messages.unsubscribe': 'SessionsMessagesUnsubscribeParams' };
+Object.assign(methodSchema, { 'node.pluginTools.update': 'NodePluginToolsUpdateParams', 'node.skills.update': 'NodeSkillsUpdateParams',
+  'node.invoke.result': 'NodeInvokeResultParams', 'node.list': 'NodeListParams', 'node.pair.list': 'NodePairListParams',
+  'node.pair.approve': 'NodePairApproveParams', 'device.pair.list': 'DevicePairListParams', 'device.pair.approve': 'DevicePairApproveParams' });
 const port = Number(process.env.PORT || 18799);
+const OUT = process.env.MOCK_OUT;
+if (OUT) fs.mkdirSync(OUT, { recursive: true });
+const node = { ws: null, deviceId: null, deviceApproved: !process.env.MOCK_NODE_PAIRING, surfaceApproved: !process.env.MOCK_NODE_PAIRING,
+  tools: [], skills: [], invokes: 0, connects: 0 };
+const fileApproved = (name) => OUT && fs.existsSync(`${OUT}/${name}`);
+const saveImage = (name, b64, mime) => { if (!OUT) return; const ext = mime === 'image/png' ? 'png' : 'jpg'; fs.writeFileSync(`${OUT}/${name}.${ext}`, Buffer.from(b64, 'base64')); console.log(`  saved ${OUT}/${name}.${ext}`); };
+const invokeNode = (params) => {
+  if (!node.ws) return console.log('  no node connected; cannot invoke');
+  const id = 'inv-' + (++node.invokes);
+  const payload = { id, nodeId: node.deviceId, command: 'screen.snapshot', paramsJSON: JSON.stringify(params), timeoutMs: 30000, idempotencyKey: id };
+  const err = v('NodeInvokeRequestEvent', payload);
+  console.log(`INVOKE ${id} -> node (${err ? 'SCHEMA-FAIL ' + err : 'schema ok'})`);
+  node.ws.send(JSON.stringify({ type: 'event', event: 'node.invoke.request', payload }));
+};
 const sessions = [{ key: 'agent:main:main', kind: 'direct', updatedAt: Date.now() - 60000 }];
 const wss = new WebSocketServer({ port });
 console.log('mock on', port);
@@ -46,9 +70,74 @@ wss.on('connection', (ws) => {
         return res(f.id, false, undefined, { code: 'NOT_PAIRED', message: 'pairing required', details: { code: 'PAIRING_REQUIRED', requestId: 'req-admin-1', recommendedNextStep: 'wait_then_retry' } });
       }
       ws.scopes = p.scopes || [];
-      return res(f.id, true, { type: 'hello-ok', protocol: 4, server: { version: 'mock-2026.8', connId: 'c1' }, features: { methods: [], events: [] }, snapshot: {}, auth: { role: 'operator', scopes: p.scopes, deviceToken: 'devtok' }, policy: { maxPayload: 26214400, maxBufferedBytes: 52428800, tickIntervalMs: 15000 } });
+      ws.role = p.role;
+      if (p.role === 'node') {
+        node.connects++;
+        console.log(`  NODE connect #${node.connects} caps=${JSON.stringify(p.caps)} commands=${JSON.stringify(p.commands)} permissions=${JSON.stringify(p.permissions)} name=${p.client.displayName} mode=${p.client.mode} sameDevice=${d.id === global.operatorDeviceId}`);
+        node.deviceId = d.id;
+        if (fileApproved('approve-device')) node.deviceApproved = true;
+        if (!node.deviceApproved) {
+          console.log('  node device approval pending');
+          return res(f.id, false, undefined, { code: 'NOT_PAIRED', message: 'pairing required', details: { code: 'PAIRING_REQUIRED', requestId: 'req-node-dev', recommendedNextStep: 'wait_then_retry' } });
+        }
+        node.ws = ws;
+        ws.on('close', () => { if (node.ws === ws) { node.ws = null; node.tools = []; node.skills = []; console.log('  node disconnected'); } });
+        return res(f.id, true, { type: 'hello-ok', protocol: 4, server: { version: 'mock-2026.8', connId: 'n1' }, features: { methods: [], events: [] }, snapshot: {}, auth: { role: 'node', scopes: [], deviceToken: 'nodetok' }, policy: { maxPayload: 26214400, maxBufferedBytes: 52428800, tickIntervalMs: 15000 } });
+      }
+      global.operatorDeviceId = d.id;
+      return res(f.id, true, { type: 'hello-ok', protocol: 4, server: { version: 'mock-2026.8', connId: 'c1' }, features: { methods: [], events: [] }, snapshot: {}, auth: { role: 'operator', scopes: p.scopes, deviceToken: 'devtok' }, policy: { maxPayload: 26214400, maxBufferedBytes: 52428800, tickIntervalMs: 15000, attachments: { maxBytes: 20971520, maxImageBytes: 6291456 } } });
     }
+    const isAdmin = (ws.scopes || []).includes('operator.admin');
+    const forbidden = (scope) => res(f.id, false, undefined, { code: 'FORBIDDEN', message: `missing scope: ${scope}`, details: { code: 'MISSING_SCOPE', missingScope: scope } });
     switch (f.method) {
+      case 'node.pluginTools.update':
+        if (ws.role !== 'node') return forbidden('node');
+        node.tools = f.params.tools;
+        console.log(`  tools: ${node.tools.map(t => `${t.name}->${t.command} (plugin ${t.pluginId})`).join(', ')}`);
+        return res(f.id, true, { nodeId: node.deviceId, tools: node.surfaceApproved ? node.tools : [] });
+      case 'node.skills.update': {
+        if (ws.role !== 'node') return forbidden('node');
+        node.skills = f.params.skills;
+        const sk = node.skills[0];
+        console.log(`  skills: ${node.skills.map(s => s.name).join(', ')} contentChars=${sk?.content.length} frontmatter=${sk?.content.startsWith('---\nname: ' + sk?.name)}`);
+        return res(f.id, true, { nodeId: node.deviceId, skills: node.skills });
+      }
+      case 'node.invoke.result': {
+        if (ws.role !== 'node') return forbidden('node');
+        res(f.id, true, { ok: true });
+        const p = f.params;
+        if (!p.ok) { console.log(`  INVOKE RESULT error ${JSON.stringify(p.error)}`); return; }
+        const pl = p.payload || {};
+        const snapshotOk = (pl.format === 'jpeg' || pl.format === 'png') && typeof pl.base64 === 'string' && pl.base64.length > 0;
+        const content = Array.isArray(pl.content) ? pl.content : [];
+        const img = content.find(c => c.type === 'image');
+        const txt = content.find(c => c.type === 'text');
+        console.log(`  INVOKE RESULT screenSnapshotContract=${snapshotOk} agentToolResult=${Array.isArray(pl.content)} image=${!!img} sameImage=${img?.data === pl.base64} ${pl.width}x${pl.height} bytes=${Buffer.from(pl.base64 || '', 'base64').length}`);
+        console.log('  TOOL TEXT: ' + (txt?.text || '').slice(0, 600).replace(/\n/g, ' | '));
+        if (img) saveImage(`invoke-${p.id}`, img.data, img.mimeType);
+        return;
+      }
+      case 'node.list': {
+        if (fileApproved('approve-surface')) node.surfaceApproved = true;
+        const nodes = node.deviceId ? [{ nodeId: node.deviceId, displayName: 'NotchClaw', platform: 'macos', connected: !!node.ws, paired: node.deviceApproved,
+          commands: node.ws && node.surfaceApproved ? ['screen.snapshot'] : [],
+          ...(node.ws && !node.surfaceApproved && node.deviceId === global.operatorDeviceId ? { pendingRequestId: 'req-node-surface' } : {}) }] : [];
+        return res(f.id, true, { ts: Date.now(), nodes });
+      }
+      case 'device.pair.list':
+        if (!isAdmin) return forbidden('operator.pairing');
+        return res(f.id, true, { pending: node.deviceApproved || !node.deviceId ? [] : [{ requestId: 'req-node-dev', deviceId: node.deviceId, role: 'node', roles: ['operator', 'node'], ts: Date.now() }], paired: [] });
+      case 'device.pair.approve':
+        if (!isAdmin) return forbidden('operator.pairing');
+        if (f.params.requestId === 'req-node-dev') { node.deviceApproved = true; console.log('  APPROVED node device'); }
+        return res(f.id, true, { requestId: f.params.requestId, device: { deviceId: node.deviceId } });
+      case 'node.pair.list':
+        if (!isAdmin) return forbidden('operator.pairing');
+        return res(f.id, true, { pending: node.surfaceApproved || !node.ws ? [] : [{ requestId: 'req-node-surface', nodeId: node.deviceId, commands: ['screen.snapshot'], ts: Date.now() }], paired: [] });
+      case 'node.pair.approve':
+        if (!isAdmin) return forbidden('operator.pairing');
+        if (f.params.requestId === 'req-node-surface') { node.surfaceApproved = true; console.log('  APPROVED node surface'); }
+        return res(f.id, true, { requestId: f.params.requestId, node: { nodeId: node.deviceId } });
       case 'chat.history':
         if (process.env.MOCK_LONG_HISTORY) {
           // 80 tool-heavy turns: user, tool call, 2 tool results, answer (2 of 5 rows visible).
@@ -73,6 +162,11 @@ wss.on('connection', (ws) => {
         const runId = 'run-' + seq;
         res(f.id, true, { runId, status: 'started' });
         console.log('  message starts with instruction:', f.params.message.startsWith('<notchclaw-format>'));
+        const atts = f.params.attachments || [];
+        console.log(`  attachments=${atts.length} screenBlock=${f.params.message.startsWith('<notchclaw-screen')} userText=${JSON.stringify(f.params.message.split('</notchclaw-format>').pop().trim().slice(0, 80))}`);
+        atts.forEach((a, i) => { console.log(`  attachment ${i}: type=${a.type} mime=${a.mimeType} name=${a.fileName} ${a.width}x${a.height} bytes=${Buffer.from(a.content || '', 'base64').length}`); saveImage(`attach-${seq}-${i}`, a.content, a.mimeType); });
+        if (f.params.message.startsWith('<notchclaw-screen')) console.log('  SCREEN BLOCK: ' + f.params.message.split('</notchclaw-screen>')[0].slice(0, 700).replace(/\n/g, ' | '));
+        if (f.params.message.includes('agent-look')) setTimeout(() => invokeNode({ maxWidth: 1200 }), 300);
         const sk = 'agent:main:main'; let rs = 0;
         // With MOCK_PROGRESS=1, narrate the run like a real agent before replying.
         const lag = process.env.MOCK_PROGRESS ? 4000 : 0;

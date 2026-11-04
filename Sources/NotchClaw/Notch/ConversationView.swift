@@ -181,6 +181,10 @@ private struct MessageRow: View {
     var body: some View {
         switch item.role {
         case .user:
+            VStack(alignment: .trailing, spacing: 4) {
+            if let screen = item.screen {
+                ScreenShareChip(screen: screen)
+            }
             HStack {
                 Spacer(minLength: 60)
                 Text(item.text)
@@ -194,6 +198,7 @@ private struct MessageRow: View {
                             .fill(LinearGradient(
                                 colors: [NotchPalette.siri[1].opacity(0.45), NotchPalette.siri[2].opacity(0.4)],
                                 startPoint: .topLeading, endPoint: .bottomTrailing)))
+            }
             }
             .transition(.move(edge: .bottom).combined(with: .opacity))
         case .assistant:
@@ -279,6 +284,36 @@ struct ToastView: View {
     }
 }
 
+/// "Screen shared · Safari" above a user message that carried a screenshot.
+private struct ScreenShareChip: View {
+    let screen: ScreenShare
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch screen.state {
+            case .capturing:
+                ProgressView().controlSize(.mini).tint(.white)
+                Text("Reading your screen…")
+            case .attached:
+                Image(systemName: "eye.fill")
+                Text("Screen shared" + (screen.app.map { " · \($0)" } ?? ""))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            case .unavailable(let reason):
+                Image(systemName: "eye.slash")
+                Text("Sent without screen · \(reason)")
+            }
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.white.opacity(0.6))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(.white.opacity(0.07)))
+        .frame(maxWidth: 360, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: - Controls
 
 struct ContextRing: View {
@@ -338,6 +373,21 @@ struct Composer: View {
                     .transition(.scale.combined(with: .opacity))
             }
 
+            if app.settings.visualIntelligence {
+                let sharing = willShareScreen
+                Button {
+                    notch.screenOverride = !sharing
+                } label: {
+                    Image(systemName: sharing ? "eye.fill" : "eye.slash")
+                }
+                .buttonStyle(IconButtonStyle(active: sharing))
+                .padding(.bottom, 4)
+                .help(sharing ? "Your screen will be shared with this message. Click to send without it."
+                              : "Click to share your screen with this message.")
+                .accessibilityLabel(sharing ? "Screen will be shared" : "Share screen")
+                .accessibilityHint("Toggles sending a screenshot with this message")
+            }
+
             Button {
                 app.toggleListening()
             } label: {
@@ -389,6 +439,11 @@ struct Composer: View {
 
     private var canSend: Bool { !app.notch.composerText.trimmed.isEmpty && app.gateway.state.isConnected }
 
+    /// Whether sending now would include the screen (automatic detection, or the eye toggle).
+    private var willShareScreen: Bool {
+        app.shouldShareScreen(for: app.notch.composerText, override: app.notch.screenOverride)
+    }
+
     private func send() {
         let text = app.notch.composerText
         guard !text.trimmed.isEmpty else { return }
@@ -396,8 +451,10 @@ struct Composer: View {
             app.session.showToast("Offline — reconnecting first")
             return
         }
+        let share = willShareScreen
         app.notch.composerText = ""
-        app.session.send(text)
+        app.notch.screenOverride = nil
+        app.session.send(text, shareScreen: share)
     }
 }
 
