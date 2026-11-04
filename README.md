@@ -57,16 +57,16 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/visual-reading.png" alt="Reading the screen: the screen edges glow while NotchClaw reads a Japanese news page"></td>
-    <td width="50%"><img src="docs/images/visual-answer.png" alt="The translated gist of the page in chat, marked Screen shared"></td>
+    <td width="50%"><img src="docs/images/visual-deal.png" alt="Asking whether a graphics card on a store page is a good deal; the agent compares prices"></td>
+    <td width="50%"><img src="docs/images/visual-translate.png" alt="Translating a Japanese news page into an English gist"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Ask about anything on screen. The edges glow while it reads.</sub></td>
-    <td align="center"><sub>The answer lands in chat, marked with the screen it used.</sub></td>
+    <td align="center"><sub>"Is this a good deal?" Ask about anything on screen.</sub></td>
+    <td align="center"><sub>"Translate this page." The edges glow while it reads.</sub></td>
   </tr>
 </table>
 
-- Ask "what's this error?", "summarize this page", or "translate this", typed or spoken. NotchClaw reads your screen on-device and sends it along with your message.
+- Ask "is this a good deal?", "what's this error?", "summarize this page", or "translate this", typed or spoken. NotchClaw reads your screen on-device and sends it along with your message.
 
 - Your agent can also look on its own when a request needs it. The 👁 button shows when your screen is shared, and **Settings › Screen** turns it all off.
 

@@ -90,16 +90,23 @@ enum SnapshotRenderer {
                 """#),
             ]
         }
-        // Visual intelligence, 1: reading a Japanese page; the screen edges glow.
-        scene(url, "visual-reading", height: 700, backdrop: .screen(glowing: true)) { app in
+        // Visual intelligence, 1: is the graphics card on this store page a good deal?
+        scene(url, "visual-deal", height: 700, backdrop: .screen(page: .productListing)) { app in
             app.notch.expand(page: .chat)
-            var question = ChatItem(id: "1", role: .user, text: "Translate this page and give me the gist")
-            question.screen = ScreenShare(state: .capturing)
-            app.session.items = [question]
-            app.session.activity = .thinking(phase: "Reading your screen")
+            var question = ChatItem(id: "1", role: .user, text: "Is this a good deal?")
+            question.screen = ScreenShare(state: .attached, app: "Safari — PC Parts Depot")
+            app.session.items = [question, ChatItem(id: "2", role: .assistant, text: """
+            ### Yes, it's a good deal
+
+            **$649** is **$100 under** its usual price and within $20 of its lowest this year.
+
+            - Other stores: **$699–$749** for the same card
+            - 16 GB is plenty for 1440p gaming and local AI models
+            - Check first: it wants a **750 W** power supply
+            """)]
         }
-        // Visual intelligence, 2: the answer, with the screen it was based on.
-        scene(url, "visual-answer", height: 700, backdrop: .screen(glowing: false)) { app in
+        // Visual intelligence, 2: translating a Japanese page.
+        scene(url, "visual-translate", height: 700, backdrop: .screen(page: .japaneseNews)) { app in
             app.notch.expand(page: .chat)
             var question = ChatItem(id: "1", role: .user, text: "Translate this page and give me the gist")
             question.screen = ScreenShare(state: .attached, app: "Safari — 東京ニュース")
@@ -121,7 +128,11 @@ enum SnapshotRenderer {
         return true
     }
 
-    enum Backdrop { case menuBar, screen(glowing: Bool) }
+    enum Backdrop {
+        case menuBar
+        /// A browser window and the Dock, with the edge glow NotchClaw shows while reading the screen.
+        case screen(page: MockPage)
+    }
 
     private static func scene(
         _ dir: URL, _ name: String, height: CGFloat, backdrop: Backdrop = .menuBar, configure: (AppModel) -> Void
@@ -170,8 +181,8 @@ private struct MockDesktop<Content: View>: View {
             .padding(.horizontal, 18)
             .frame(height: 32)
             .background(.black.opacity(0.12))
-            if case .screen(let glowing) = backdrop {
-                MockWorkArea(glowing: glowing)
+            if case .screen(let page) = backdrop {
+                MockWorkArea(page: page)
             }
             content
         }
@@ -181,27 +192,28 @@ private struct MockDesktop<Content: View>: View {
     }
 }
 
-/// A browser window with a Japanese article and a Dock, under the menu bar; optionally with the
-/// edge glow NotchClaw shows while it reads the screen.
+enum MockPage { case productListing, japaneseNews }
+
+/// A browser window and the Dock under the menu bar, with the edge glow NotchClaw shows while it
+/// reads the screen.
 private struct MockWorkArea: View {
-    let glowing: Bool
+    let page: MockPage
 
     private static let menuBarHeight: CGFloat = 32
-    private static let dockHeight: CGFloat = 82
+    private static let dockHeight: CGFloat = 86
 
     var body: some View {
-        // Everything is placed against the full frame, so both scenes line up exactly.
+        // Everything is placed against the full frame, so the scenes line up exactly.
         ZStack(alignment: .top) {
-            article
-                .frame(width: 780, height: 250)
-                .padding(.top, Self.menuBarHeight + 296)
-            dock
+            browser
+                .frame(width: 780, height: 252)
+                .padding(.top, Self.menuBarHeight + 294)
+            MockDock()
+                .frame(height: Self.dockHeight)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-            if glowing {
-                EdgeGlowView(state: Self.visibleGlow)
-                    .padding(.top, Self.menuBarHeight)
-                    .padding(.bottom, Self.dockHeight)
-            }
+            EdgeGlowView(state: Self.visibleGlow)
+                .padding(.top, Self.menuBarHeight)
+                .padding(.bottom, Self.dockHeight)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -212,12 +224,12 @@ private struct MockWorkArea: View {
         return state
     }()
 
-    private var article: some View {
+    private var browser: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 11, height: 11) }
                 Spacer()
-                Text("tokyo-news.example/sakura")
+                Text(page == .productListing ? "pcpartsdepot.example/rtx-5070-ti" : "tokyo-news.example/sakura")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 60)
@@ -228,14 +240,11 @@ private struct MockWorkArea: View {
             .padding(.horizontal, 12)
             .frame(height: 36)
             .background(Color(white: 0.17))
-            VStack(alignment: .leading, spacing: 10) {
-                Text("東京ニュース").font(.system(size: 12, weight: .bold)).foregroundStyle(.pink)
-                Text("東京で桜が開花、平年より9日早く").font(.system(size: 26, weight: .bold))
-                Text("観測史上2番目の早さ。満開は3月24日ごろの見込み").font(.system(size: 15)).foregroundStyle(.secondary)
-                Text("気象庁は本日、東京都心で桜が開花したと発表しました。平年より9日早く、統計開始以来2番目に早い記録です。\n2月の平均気温が平年を2.1度上回った影響とみられます。上野公園では夜間のライトアップを4月2日まで延長します。")
-                .font(.system(size: 14))
-                .lineSpacing(5)
-                .foregroundStyle(.primary.opacity(0.85))
+            Group {
+                switch page {
+                case .productListing: productListing
+                case .japaneseNews: japaneseNews
+                }
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
@@ -247,21 +256,133 @@ private struct MockWorkArea: View {
         .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
     }
 
-    private var dock: some View {
-        HStack(spacing: 12) {
-            ForEach(["safari.fill", "envelope.fill", "message.fill", "calendar", "note.text", "gearshape.fill"], id: \.self) { symbol in
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(.white.opacity(0.16))
-                    .frame(width: 48, height: 48)
-                    .overlay(Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.white.opacity(0.9)))
+    private var productListing: some View {
+        HStack(alignment: .top, spacing: 22) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(LinearGradient(colors: [Color(white: 0.24), Color(white: 0.15)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 170, height: 170)
+                .overlay(
+                    VStack(spacing: 10) {
+                        Image(systemName: "fanblades.fill").font(.system(size: 34))
+                        HStack(spacing: 18) {
+                            Image(systemName: "fanblades.fill").font(.system(size: 26))
+                            Image(systemName: "fanblades.fill").font(.system(size: 26))
+                        }
+                    }
+                    .foregroundStyle(.white.opacity(0.55)))
+            VStack(alignment: .leading, spacing: 9) {
+                Text("PC PARTS DEPOT").font(.system(size: 12, weight: .bold)).foregroundStyle(.orange)
+                Text("RTX 5070 Ti 16 GB Graphics Card").font(.system(size: 24, weight: .bold))
+                HStack(spacing: 4) {
+                    ForEach(0..<5) { Image(systemName: $0 < 4 ? "star.fill" : "star.leadinghalf.filled") }
+                    Text("4.6 · 2,184 reviews").foregroundStyle(.secondary).padding(.leading, 4)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.yellow)
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("$649").font(.system(size: 30, weight: .bold))
+                    Text("$749").font(.system(size: 16)).strikethrough().foregroundStyle(.secondary)
+                    Text("Save $100").font(.system(size: 12, weight: .semibold)).foregroundStyle(.green)
+                }
+                HStack(spacing: 10) {
+                    Text("Add to Cart")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.orange))
+                    Text("In stock · Ships tomorrow").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.white.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.15)))
-        .padding(.bottom, 8)
-        .frame(height: Self.dockHeight)
+    }
+
+    private var japaneseNews: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("東京ニュース").font(.system(size: 12, weight: .bold)).foregroundStyle(.pink)
+            Text("東京で桜が開花、平年より9日早く").font(.system(size: 26, weight: .bold))
+            Text("観測史上2番目の早さ。満開は3月24日ごろの見込み").font(.system(size: 15)).foregroundStyle(.secondary)
+            Text("気象庁は本日、東京都心で桜が開花したと発表しました。平年より9日早く、統計開始以来2番目に早い記録です。\n2月の平均気温が平年を2.1度上回った影響とみられます。上野公園では夜間のライトアップを4月2日まで延長します。")
+                .font(.system(size: 14))
+                .lineSpacing(5)
+                .foregroundStyle(.primary.opacity(0.85))
+        }
+    }
+}
+
+/// A frosted Dock with Finder, Mail, Safari, VS Code, and Terminal. Uses the apps' real icons when
+/// they're installed on the Mac rendering the screenshots, and SF Symbols otherwise.
+private struct MockDock: View {
+    private struct Item: Identifiable {
+        let id: String
+        let paths: [String]
+        let fallback: String
+        let running: Bool
+    }
+
+    private static let items = [
+        Item(id: "Finder", paths: ["/System/Library/CoreServices/Finder.app"], fallback: "face.smiling", running: true),
+        Item(id: "Mail", paths: ["/System/Applications/Mail.app"], fallback: "envelope.fill", running: true),
+        Item(id: "Safari", paths: ["/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app", "/Applications/Safari.app"],
+             fallback: "safari.fill", running: true),
+        Item(id: "Visual Studio Code", paths: ["/Applications/Visual Studio Code.app"], fallback: "chevron.left.forwardslash.chevron.right", running: true),
+        Item(id: "Terminal", paths: ["/System/Applications/Utilities/Terminal.app"], fallback: "terminal.fill", running: false),
+    ]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Self.items) { item in
+                VStack(spacing: 3) {
+                    icon(item)
+                        .frame(width: 56, height: 56)
+                    Circle()
+                        .fill(.white.opacity(item.running ? 0.75 : 0))
+                        .frame(width: 4, height: 4)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 3)
+        // Frosted glass, drawn by hand: ImageRenderer can't render materials.
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [.white.opacity(0.26), .white.opacity(0.14)], startPoint: .top, endPoint: .bottom)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .padding(.bottom, 6)
+    }
+
+    /// The app's icon as a plain 256 px bitmap. (Handing ImageRenderer the multi-representation
+    /// NSImage washes out the whole scene.) Symlinks are resolved so aliases get no arrow badge.
+    private static func bitmapIcon(_ item: Item) -> CGImage? {
+        guard let path = item.paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+        let side = 256
+        guard let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+
+    @ViewBuilder
+    private func icon(_ item: Item) -> some View {
+        if let icon = Self.bitmapIcon(item) {
+            Image(decorative: icon, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+        } else {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.white.opacity(0.18))
+                .padding(4)
+                .overlay(Image(systemName: item.fallback).font(.system(size: 24)).foregroundStyle(.white))
+        }
     }
 }
 
