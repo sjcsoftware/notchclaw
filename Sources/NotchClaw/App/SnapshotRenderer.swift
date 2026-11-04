@@ -700,7 +700,7 @@ enum DebugHooks {
         if let png = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_PNG"] {
             // Renders Settings › Screen offscreen (no window on screen) to a PNG.
             Task {
-                model.settingsTab = .screen
+                model.settingsTab = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "updates" ? .updates : .screen
                 try? await Task.sleep(for: .seconds(3))
                 let view = NSHostingView(rootView: SettingsView(app: model))
                 view.frame = NSRect(x: 0, y: 0, width: 520, height: 820)

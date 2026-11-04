@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
+- Shorter, clearer text throughout Settings.
+- **Settings › Screen › Test Capture** has a **Clear** button to remove the preview.
 - The usage window choice is now **5 hours** or **Weekly**. Codex (ChatGPT login) has no daily window, so "Daily" is gone from Settings and the usage meter. A saved "Daily" choice switches to 5 hours.
 - The "Reading your screen…" chip shows a pulsing eye instead of a spinner.
 

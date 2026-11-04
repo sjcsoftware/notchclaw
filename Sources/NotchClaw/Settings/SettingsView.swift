@@ -69,7 +69,7 @@ private struct GatewaySettings: View {
             } header: {
                 Text("Connection")
             } footer: {
-                Text("Find these with `openclaw config get gateway` on the gateway host. Remote gateways ask you to approve this Mac once with `openclaw devices approve`.")
+                Text("Find these with `openclaw config get gateway` on the gateway host.")
                     .foregroundStyle(.secondary)
             }
 
@@ -217,7 +217,7 @@ private struct AgentSettings: View {
             Section("Replies") {
                 Toggle("Ask for rich replies (Markdown, charts, images)", isOn: Binding(
                     get: { app.settings.injectMarkdownInstruction }, set: { app.settings.injectMarkdownInstruction = $0 }))
-                Text("Adds a short instruction to each message sent from NotchClaw so replies use Markdown, ```chart blocks for data, and the agent's image tool when a picture helps. Slash commands are sent untouched.")
+                Text("Asks the agent for Markdown, charts, and images. Slash commands are sent as is.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -259,7 +259,7 @@ private struct NotchSettings: View {
             } header: {
                 Text("Usage")
             } footer: {
-                Text("Shown when the gateway's model uses a Codex (ChatGPT) login. Data comes from the gateway's usage status.")
+                Text("Shown when the gateway's model uses a Codex (ChatGPT) login.")
                     .foregroundStyle(.secondary)
             }
 
@@ -320,7 +320,7 @@ private struct ScreenSettings: View {
             } header: {
                 Text("Visual intelligence")
             } footer: {
-                Text("Ask about what's on your screen: “what's this error?”, “summarize this page”, “translate this”. NotchClaw captures the display you're working on (never its own notch), reads its text on-device, and sends both with your message. The eye button in the chat shows when your screen will be shared and lets you change it. Turn this off and nothing is ever captured.")
+                Text("NotchClaw reads the text on your screen on-device, and sends both with your message. Turn this off and nothing is ever captured.")
                     .foregroundStyle(.secondary)
             }
 
@@ -355,8 +355,17 @@ private struct ScreenSettings: View {
                             .accessibilityLabel("Preview of the captured screen")
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Button(testing ? "Capturing…" : "Test Capture", action: test)
-                            .disabled(testing || !app.settings.visualIntelligence)
+                        HStack {
+                            Button(testing ? "Capturing…" : "Test Capture", action: test)
+                                .disabled(testing || !app.settings.visualIntelligence)
+                            if preview != nil || testResult != nil {
+                                Button("Clear") {
+                                    preview = nil
+                                    testResult = nil
+                                }
+                                .disabled(testing)
+                            }
+                        }
                         if let testResult {
                             Text(testResult).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         }
@@ -365,7 +374,7 @@ private struct ScreenSettings: View {
             } header: {
                 Text("Permission")
             } footer: {
-                Text("macOS needs Screen Recording permission for NotchClaw. After allowing it, quit and reopen NotchClaw. Because NotchClaw is signed ad hoc, macOS may ask again after an update.")
+                Text("macOS needs Screen Recording permission for NotchClaw. After allowing it, quit and reopen NotchClaw.")
                     .foregroundStyle(.secondary)
             }
 
@@ -374,8 +383,8 @@ private struct ScreenSettings: View {
                 if !node.approvalCommands.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(app.gateway.hasAdmin
-                             ? "NotchClaw is approving this with its admin access. If it doesn't finish, run on the gateway host:"
-                             : "Approve once on the gateway host, or turn on Admin access in the Gateway tab and NotchClaw approves itself:")
+                             ? "Approving automatically. If it doesn't finish, run on the gateway host:"
+                             : "Run once on the gateway host (or turn on Admin access to approve automatically):")
                             .font(.callout)
                         ForEach(node.approvalCommands, id: \.self) { command($0) }
                     }
@@ -401,7 +410,7 @@ private struct ScreenSettings: View {
             } header: {
                 Text("Agent access")
             } footer: {
-                Text("NotchClaw also joins your gateway as a node with a screen tool and skill, so your agent can look at your screen when it needs to, even from other chats. The notch outline flashes every time it does. Nothing needs configuring in OpenClaw; the gateway only asks you to approve the new node once.")
+                Text("Lets your agent look at your screen on its own. The notch flashes each time.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -445,7 +454,7 @@ private struct ScreenSettings: View {
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 preview = NSImage(data: snapshot.imageData)
                 let words = snapshot.text.split(whereSeparator: \.isWhitespace).count
-                testResult = "Captured \(snapshot.appDescription ?? "the screen") at \(snapshot.width)×\(snapshot.height) and read \(words) words in \(ms) ms."
+                testResult = "Read \(words) words from \(snapshot.appDescription ?? "the screen") in \(ms) ms."
             } catch {
                 preview = nil
                 testResult = error.localizedDescription
@@ -500,7 +509,7 @@ private struct UpdateSettings: View {
             } header: {
                 Text("NotchClaw")
             } footer: {
-                Text("Checks GitHub for the newest release. If there is one, NotchClaw downloads it, verifies its checksum and signature, replaces itself, and restarts. Your settings, token, and device approval are kept. macOS may ask for microphone access again afterwards, because each build is signed ad hoc.")
+                Text("After an update, you must allow microphone and screen access again.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -594,7 +603,7 @@ private struct VoiceSettings: View {
             } header: {
                 Text("Push to talk")
             } footer: {
-                Text("Hold the shortcut anywhere, speak, and release. Say things like “set effort to high”, “switch model to sonnet”, “compact the context”, “new session”, or “stop” to control the agent.")
+                Text("Hold the shortcut, speak, and release. Say “set effort to high”, “switch model to sonnet”, “new session”, or “stop” to control the agent.")
                     .foregroundStyle(.secondary)
             }
 
@@ -707,7 +716,7 @@ private struct NotchSizeTuner: View {
                 "Height", value: Binding(get: { app.settings.notchHeightAdjust }, set: { app.settings.notchHeightAdjust = $0 }),
                 range: AppSettings.notchHeightAdjustRange, result: size.height)
             HStack {
-                Text("The minimized notch is outlined in blue while this page is open.")
+                Text("Outlined in blue while this page is open.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -720,7 +729,7 @@ private struct NotchSizeTuner: View {
         } header: {
             Text("Minimized notch size")
         } footer: {
-            Text("Nudge the size until the black box sits exactly over your Mac's notch. Changes apply instantly.")
+            Text("Nudge until the black box covers your Mac's notch.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -762,13 +771,13 @@ private struct AdminAccessSection: View {
             LabeledContent("Status") { status }
             if app.settings.requestAdminAccess, !app.gateway.hasAdmin {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("On the gateway host, open a terminal and run:")
+                    Text("On the gateway host, run:")
                         .font(.callout)
                     command("openclaw devices list")
                     command("openclaw devices approve \(pendingRequestId ?? "--latest")")
                     Text(pendingRequestId == nil
-                         ? "`devices list` shows NotchClaw's pending request with Requested vs Approved scopes. `--latest` approves the newest pending request; check it's NotchClaw's first."
-                         : "This approves NotchClaw's pending upgrade to operator.admin. NotchClaw switches over automatically within a few seconds.")
+                         ? "`--latest` approves the newest request; check it's NotchClaw's first."
+                         : "NotchClaw switches over within a few seconds of approval.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -777,7 +786,7 @@ private struct AdminAccessSection: View {
         } header: {
             Text("Admin access")
         } footer: {
-            Text("OpenClaw only lets devices with the operator.admin scope reset a session in place or compact it. Starting a new session doesn't need it. Turning this on asks your gateway to upgrade this Mac; until you approve it, NotchClaw keeps working with its current access.")
+            Text("Needed to reset or compact a session. NotchClaw keeps working until you approve it.")
                 .foregroundStyle(.secondary)
         }
     }
