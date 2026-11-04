@@ -292,7 +292,8 @@ private struct ScreenShareChip: View {
         HStack(spacing: 5) {
             switch screen.state {
             case .capturing:
-                ProgressView().controlSize(.mini).tint(.white)
+                Image(systemName: "eye")
+                    .symbolEffect(.pulse, options: .repeating)
                 Text("Reading your screen…")
             case .attached:
                 Image(systemName: "eye.fill")

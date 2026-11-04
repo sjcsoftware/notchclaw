@@ -53,12 +53,22 @@
 
 - Say "set effort to high", "switch model to sonnet", "compact the context", "new session", or "stop".
 
-### Ask about your screen
+### Visual Intelligence
 
-- Ask "what's this error?", "summarize this page", or "translate this" (typed or spoken). NotchClaw captures the display you're working on, reads its text on-device, and sends both with your message.
-- The eye button in the chat shows when your screen will be shared and lets you change it for each message.
-- While NotchClaw reads your screen, the edges of your screen glow so you always know.
-- Your agent can also look on its own (through the NotchClaw node) when a request needs it, even from other chats. Turn it all off in **Settings › Screen**.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/visual-reading.png" alt="Reading the screen: the screen edges glow while NotchClaw reads a Japanese news page"></td>
+    <td width="50%"><img src="docs/images/visual-answer.png" alt="The translated gist of the page in chat, marked Screen shared"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Ask about anything on screen. The edges glow while it reads.</sub></td>
+    <td align="center"><sub>The answer lands in chat, marked with the screen it used.</sub></td>
+  </tr>
+</table>
+
+- Ask "what's this error?", "summarize this page", or "translate this", typed or spoken. NotchClaw reads your screen on-device and sends it along with your message.
+
+- Your agent can also look on its own when a request needs it. The 👁 button shows when your screen is shared, and **Settings › Screen** turns it all off.
 
 ### Rich replies
 

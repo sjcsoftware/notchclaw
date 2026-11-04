@@ -90,6 +90,29 @@ enum SnapshotRenderer {
                 """#),
             ]
         }
+        // Visual intelligence, 1: reading a Japanese page; the screen edges glow.
+        scene(url, "visual-reading", height: 700, backdrop: .screen(glowing: true)) { app in
+            app.notch.expand(page: .chat)
+            var question = ChatItem(id: "1", role: .user, text: "Translate this page and give me the gist")
+            question.screen = ScreenShare(state: .capturing)
+            app.session.items = [question]
+            app.session.activity = .thinking(phase: "Reading your screen")
+        }
+        // Visual intelligence, 2: the answer, with the screen it was based on.
+        scene(url, "visual-answer", height: 700, backdrop: .screen(glowing: false)) { app in
+            app.notch.expand(page: .chat)
+            var question = ChatItem(id: "1", role: .user, text: "Translate this page and give me the gist")
+            question.screen = ScreenShare(state: .attached, app: "Safari — 東京ニュース")
+            app.session.items = [question, ChatItem(id: "2", role: .assistant, text: """
+            ### Tokyo's cherry blossoms open early
+
+            **Gist:** blossoms opened **9 days earlier** than average, the second-earliest on record.
+
+            - Full bloom expected around **March 24**
+            - Cause: an unusually warm February (+2.1 °C)
+            - Ueno Park extends evening lighting to April 2
+            """)]
+        }
         // Chat with a rich Markdown reply and a native chart.
         scene(url, "chat", height: 580) { app in
             app.notch.expand(page: .chat)
@@ -98,14 +121,18 @@ enum SnapshotRenderer {
         return true
     }
 
-    private static func scene(_ dir: URL, _ name: String, height: CGFloat, configure: (AppModel) -> Void) {
+    enum Backdrop { case menuBar, screen(glowing: Bool) }
+
+    private static func scene(
+        _ dir: URL, _ name: String, height: CGFloat, backdrop: Backdrop = .menuBar, configure: (AppModel) -> Void
+    ) {
         let app = AppModel()
         app.gateway.simulateConnected(version: "2026.10.2")
         app.notch.geometry = NotchGeometry(
             screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982), notchWidth: 185, notchHeight: 32, hasNotch: true)
         app.session.loadPreviewDefaults()
         configure(app)
-        let view = MockDesktop(height: height) { NotchRootView(app: app) }
+        let view = MockDesktop(height: height, backdrop: backdrop) { NotchRootView(app: app) }
             .environment(\.notchSnapshot, true)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
@@ -117,6 +144,7 @@ enum SnapshotRenderer {
 /// A slice of a macOS desktop: wallpaper, menu bar, and the hardware notch.
 private struct MockDesktop<Content: View>: View {
     let height: CGFloat
+    var backdrop: SnapshotRenderer.Backdrop = .menuBar
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -142,11 +170,98 @@ private struct MockDesktop<Content: View>: View {
             .padding(.horizontal, 18)
             .frame(height: 32)
             .background(.black.opacity(0.12))
+            if case .screen(let glowing) = backdrop {
+                MockWorkArea(glowing: glowing)
+            }
             content
         }
         .frame(width: 1100, height: height)
         .clipped()
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// A browser window with a Japanese article and a Dock, under the menu bar; optionally with the
+/// edge glow NotchClaw shows while it reads the screen.
+private struct MockWorkArea: View {
+    let glowing: Bool
+
+    private static let menuBarHeight: CGFloat = 32
+    private static let dockHeight: CGFloat = 82
+
+    var body: some View {
+        // Everything is placed against the full frame, so both scenes line up exactly.
+        ZStack(alignment: .top) {
+            article
+                .frame(width: 780, height: 250)
+                .padding(.top, Self.menuBarHeight + 296)
+            dock
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            if glowing {
+                EdgeGlowView(state: Self.visibleGlow)
+                    .padding(.top, Self.menuBarHeight)
+                    .padding(.bottom, Self.dockHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private static let visibleGlow: EdgeGlowState = {
+        let state = EdgeGlowState()
+        state.visible = true
+        return state
+    }()
+
+    private var article: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 11, height: 11) }
+                Spacer()
+                Text("tokyo-news.example/sakura")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(.white.opacity(0.08)))
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background(Color(white: 0.17))
+            VStack(alignment: .leading, spacing: 10) {
+                Text("東京ニュース").font(.system(size: 12, weight: .bold)).foregroundStyle(.pink)
+                Text("東京で桜が開花、平年より9日早く").font(.system(size: 26, weight: .bold))
+                Text("観測史上2番目の早さ。満開は3月24日ごろの見込み").font(.system(size: 15)).foregroundStyle(.secondary)
+                Text("気象庁は本日、東京都心で桜が開花したと発表しました。平年より9日早く、統計開始以来2番目に早い記録です。\n2月の平均気温が平年を2.1度上回った影響とみられます。上野公園では夜間のライトアップを4月2日まで延長します。")
+                .font(.system(size: 14))
+                .lineSpacing(5)
+                .foregroundStyle(.primary.opacity(0.85))
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            Spacer(minLength: 0)
+        }
+        .background(Color(white: 0.11))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+    }
+
+    private var dock: some View {
+        HStack(spacing: 12) {
+            ForEach(["safari.fill", "envelope.fill", "message.fill", "calendar", "note.text", "gearshape.fill"], id: \.self) { symbol in
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(.white.opacity(0.16))
+                    .frame(width: 48, height: 48)
+                    .overlay(Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.white.opacity(0.9)))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.white.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.15)))
+        .padding(.bottom, 8)
+        .frame(height: Self.dockHeight)
     }
 }
 
