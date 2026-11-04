@@ -50,7 +50,7 @@
 
 - Hold <kbd>⌥ Space</kbd> anywhere: the notch opens,  your words are transcribed live in a speech bubble. Release to send.
 
-- Say "set effort to high", "switch model to sonnet", "compact the context", "new session", or "stop".
+- Switch settings by saying: "set effort to high", "switch model to terra 6.1", "compact the context", "new session", or "stop".
 
 ### Visual Intelligence
 
@@ -60,8 +60,8 @@
     <td width="50%"><img src="docs/images/visual-translate.png" alt="Translating a Japanese news page into an English gist"></td>
   </tr>
   <tr>
-    <td align="center"><sub>"Is this a good deal?" Ask about anything on screen.</sub></td>
-    <td align="center"><sub>"Translate this page." The edges glow while it reads.</sub></td>
+    <td align="center"><sub>Ask about anything on screen.</sub></td>
+    <td align="center"><sub>The edges glow while Notchclaw reads.</sub></td>
   </tr>
 </table>
 
