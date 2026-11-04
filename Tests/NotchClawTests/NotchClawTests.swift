@@ -174,8 +174,18 @@ struct AgentSessionTests {
         #expect(usage?.providerName == "Codex")
         #expect(usage?.window(for: .fiveHour)?.usedPercent == 42.5)
         #expect(usage?.window(for: .weekly)?.usedPercent == 12)
-        #expect(usage?.window(for: .daily) == nil)
-        #expect(usage?.bestWindow(for: .daily)?.label == "5h")
+        #expect(UsageWindowChoice.allCases == [.fiveHour, .weekly])
+        #expect(UsageWindowInfo(label: "Day", usedPercent: 1).choice == nil)
+        let weekOnly = UsageInfo(providerName: "Codex", windows: [UsageWindowInfo(label: "Week", usedPercent: 5)])
+        #expect(weekOnly.bestWindow(for: .fiveHour)?.label == "Week")
+    }
+
+    @MainActor @Test func testSavedDailyWindowFallsBackToFiveHours() throws {
+        let defaults = try #require(UserDefaults(suiteName: "notchclaw-tests-\(UUID().uuidString)"))
+        defaults.set("daily", forKey: "usageWindow")
+        #expect(AppSettings(defaults: defaults).usageWindow == .fiveHour)
+        defaults.set("weekly", forKey: "usageWindow")
+        #expect(AppSettings(defaults: defaults).usageWindow == .weekly)
     }
 
     @Test func testMessageTextExtraction() {

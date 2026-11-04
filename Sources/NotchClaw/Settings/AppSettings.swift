@@ -2,20 +2,19 @@ import Carbon.HIToolbox
 import Foundation
 import Observation
 
+/// Codex (ChatGPT login) reports a 5-hour and a weekly window; there is no daily one.
 enum UsageWindowChoice: String, CaseIterable, Identifiable, Codable {
-    case fiveHour, daily, weekly
+    case fiveHour, weekly
     var id: String { rawValue }
     var title: String {
         switch self {
         case .fiveHour: return "5 hours"
-        case .daily: return "Daily"
         case .weekly: return "Weekly"
         }
     }
     var shortTitle: String {
         switch self {
         case .fiveHour: return "5h"
-        case .daily: return "Day"
         case .weekly: return "Week"
         }
     }
@@ -81,6 +80,7 @@ final class AppSettings {
         agentEmoji = defaults.string(forKey: "agentEmoji") ?? "🦞"
         agentName = defaults.string(forKey: "agentName") ?? "OpenClaw"
         showUsage = defaults.object(forKey: "showUsage") as? Bool ?? true
+        // A saved "daily" (offered by older versions) falls back to the 5-hour window.
         usageWindow = UsageWindowChoice(rawValue: defaults.string(forKey: "usageWindow") ?? "") ?? .fiveHour
         maxHeightFraction = defaults.object(forKey: "maxHeightFraction") as? Double ?? 0.5
         maxWidthFraction = defaults.object(forKey: "maxWidthFraction") as? Double ?? (1.0 / 3.0)

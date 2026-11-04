@@ -246,7 +246,7 @@ struct UsageCluster: View {
         if let reset = window.resetAt, reset > Date() {
             text += " · resets \(reset.formatted(.relative(presentation: .named)))"
         }
-        return text + "\nClick to choose 5h / daily / weekly"
+        return text + "\nClick to choose 5h / weekly"
     }
 }
 

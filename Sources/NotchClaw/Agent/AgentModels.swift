@@ -76,7 +76,6 @@ struct UsageWindowInfo: Equatable, Identifiable {
     var choice: UsageWindowChoice? {
         let l = label.lowercased()
         if l.contains("week") || l == "7d" { return .weekly }
-        if l.contains("day") || l == "24h" || l == "1d" { return .daily }
         if l.hasSuffix("h"), let hours = Int(l.dropLast()), hours < 24 { return .fiveHour }
         return nil
     }

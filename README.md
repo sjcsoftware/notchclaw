@@ -87,7 +87,7 @@
 </p>
 
 
-- If your agent uses a ChatGPT/Codex login, the header shows your 5-hour, daily, or weekly usage (Can be set in the settings).
+- If your agent uses a ChatGPT/Codex login, the header shows your 5-hour or weekly usage (Can be set in the settings).
 
 ### Performance
 
@@ -169,7 +169,7 @@ NotchClaw opens **Settings** on first launch. You can reopen it any time with <k
 | **Effort** | Set reasoning effort (off → xhigh) |
 | **Compact** | Summarize old context; the ring shows how full the context window is |
 | **Sessions** | Start a new session, switch to a recent one, or reset the current one (reset needs admin) |
-| Click the usage meter | Choose the 5h, daily, or weekly Codex window |
+| Click the usage meter | Choose the 5h or weekly Codex window |
 | Ask "what's this?", "summarize this page", "translate this" | Share your screen with the question (the 👁 button overrides) |
 | <kbd>Esc</kbd> in chat | Clear the draft, or go back home |
 | Move the pointer away or click elsewhere | Minimize (the 📌 pin in chat keeps it open) |

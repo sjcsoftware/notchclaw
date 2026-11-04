@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- The usage window choice is now **5 hours** or **Weekly**. Codex (ChatGPT login) has no daily window, so "Daily" is gone from Settings and the usage meter. A saved "Daily" choice switches to 5 hours.
+- The "Reading your screen…" chip shows a pulsing eye instead of a spinner.
+
 ## 1.0.0
 - **Visual intelligence.** Ask NotchClaw about what's on your screen: "what's this error?", "summarize this page", "translate this", "what does this chart say?". NotchClaw captures the display you're working on with ScreenCaptureKit (never its own notch or windows), reads its text on-device with Apple's Vision framework (English, Korean, Japanese, Chinese, and 30 more languages), and sends both with your message so the agent can answer, summarize, translate, explain, or extract from it.
   - It shares the screen automatically when a message refers to it (in English, Korean, Japanese, and Chinese). The new **eye** button in the chat lights up when your screen will be shared, and a click flips it for that message. Voice questions work the same way.
