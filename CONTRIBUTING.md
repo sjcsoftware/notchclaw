@@ -41,6 +41,7 @@ Sources/NotchClaw/
 ├── Notch/      NotchController (panel, hover, click-through), Home/Chat views, glow & animations
 ├── Markdown/   Block parser, renderer, Swift Charts blocks
 ├── Voice/      Carbon hold-to-talk hotkey, speech capture, voice-command parser
+├── Vision/     ScreenReader (ScreenCaptureKit + Vision OCR), ScreenIntent, ScreenNode (OpenClaw node), ScreenEdgeGlow
 └── Settings/   Preferences and the Settings window
 ```
 
@@ -48,6 +49,10 @@ Sources/NotchClaw/
 - **Streaming.** It subscribes with `sessions.messages.subscribe` and renders `chat` events (`delta`, `final`, `error`), restoring history with `chat.history`.
 - **Controls** call `sessions.patch` (model, `thinkingLevel`), `sessions.compact`, `sessions.reset`, `chat.abort`, `exec.approval.resolve`, `usage.status`, and `artifacts.download`.
 - **Liveness.** A tick and ping watchdog, `NWPathMonitor`, and wake notifications trigger an immediate reconnect, with exponential backoff (up to 10 s) otherwise.
+- **Visual intelligence** has two paths, both behind **Settings › Screen** (on by default):
+  - *Direct.* When a message refers to the screen (`ScreenIntent`, or the composer's eye toggle), `ScreenReader` captures the active display with ScreenCaptureKit, excluding NotchClaw's own windows. OCR runs on-device with Vision, at no more than 2048 px wide (Vision's accurate recognizer can take a minute on a full Retina frame) and with a 5 s deadline. The image goes as a `chat.send` image attachment, and a `<notchclaw-screen>` block with the app, window title, and OCR text goes ahead of the message (stripped again when history loads).
+  - *Node.* A second connection with the same device identity in role `node` declares `screen.snapshot` (on OpenClaw's default macOS allowlist, so no gateway config). After connecting it publishes a `notchclaw_screen` tool (`node.pluginTools.update`, bound to `screen.snapshot`) and a `notchclaw-screen` skill (`node.skills.update`). Its `screen.snapshot` result is both a valid OpenClaw `ScreenSnapshotResult` (`format`, `base64`, …) and an agent tool result (`content: [text, image]`), which the gateway passes to the model as-is for node-published tools. The node needs device and command-surface approval once. With `operator.admin`, NotchClaw approves itself (`device.pair.approve`, `node.pair.approve`). Otherwise it reads `node.list` for its `pendingRequestId` and shows the command.
+  - `ScreenEdgeGlow` puts a click-through panel (`sharingType = .none`) over the display's visible frame while any capture runs.
 - **The notch** is a borderless, non-activating `NSPanel` above the menu bar. It's click-through everywhere except the visible notch, so it never blocks the apps underneath.
 
 ## Guidelines
@@ -78,12 +83,15 @@ In-app updates (`App/Updater.swift`) read GitHub's `releases/latest` for `sjcsof
 
 The updater installs only if the release's version is newer than the running app's. It also requires the **zip** (the DMG is for manual installs) and a checksum (GitHub's asset digest or the `.zip.sha256` file). The unpacked app has to pass `codesign --verify --strict` and carry the same bundle ID and version as the tag. If the zip is missing, the update fails with a "try again in a few minutes" message, so upload it together with the DMG.
 
+To test visual intelligence without a real agent, start the mock gateway with `MOCK_OUT=<dir> MOCK_NODE_PAIRING=1`. It validates node requests against the protocol schema, simulates both approvals, saves every screenshot it receives to `<dir>`, and asks the node for `screen.snapshot` when a message contains `agent-look`. In DEBUG builds, `NOTCHCLAW_HEADLESS=1` hides the notch and windows, and `NOTCHCLAW_SUPPORT_DIR=<dir>` keeps test credentials away from the installed app's. Use both whenever you run a debug build next to your everyday NotchClaw.
+
 To test an update locally without publishing anything, run a debug build bundled as an older version with `NOTCHCLAW_UPDATE_TEST=1` and `NOTCHCLAW_UPDATE_FEED=<url of a releases/latest-shaped JSON>`. Both are DEBUG-only.
 
 ## Privacy and security
 
 - The gateway token and device key are stored in `~/Library/Application Support/NotchClaw/credentials.json` with `0600` permissions.
 - Speech is transcribed by **Apple's Speech framework**, on-device when the model is available. Audio is only captured while you hold the shortcut.
+- Screenshots are taken only while **visual intelligence** is on: when you send a message that refers to the screen (or turn on the eye toggle), or when your agent calls the NotchClaw node's screen tool. The screen edges glow during every capture, and the notch outline flashes when the agent looks. NotchClaw's own windows are never captured. Images and OCR text go only to your gateway and aren't stored on the Mac.
 - NotchClaw talks only to the gateway you configure, plus GitHub (`api.github.com` and the release download) when you click **Check for Updates**. It has no analytics or telemetry.
 
 ## Troubleshooting
@@ -96,3 +104,6 @@ To test an update locally without publishing anything, run a debug build bundled
 | "Turn on Dictation…" in the bubble | Enable **System Settings › Keyboard › Dictation**, or allow Speech Recognition |
 | No usage meter | The gateway's model isn't using a Codex/ChatGPT login, or **Show Codex usage** is off |
 | macOS asks for mic access again after an update | Expected with ad-hoc signed builds; each build is a new signature |
+| "Sent without screen · Screen Recording is off" | Allow NotchClaw in **System Settings › Privacy & Security › Screen & System Audio Recording**, then quit and reopen it (also after updates, because builds are signed ad hoc) |
+| Settings › Screen says "Waiting for approval" | Turn on **Admin access** (NotchClaw then approves itself) or run the command shown there on the gateway host |
+| A screenshot went out without OCR text | Vision was still loading its models (only right after launch); the image itself was sent |

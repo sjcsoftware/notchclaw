@@ -53,6 +53,14 @@ struct NotchRootView: View {
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
+                // The agent just looked at the screen: a short accent outline says so.
+                if notch.isScreenReadFlashing {
+                    shape.stroke(NotchPalette.accentGradient, lineWidth: 1.5)
+                        .shadow(color: NotchPalette.siri[1].opacity(0.9), radius: 5)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                        .accessibilityLabel("Your agent looked at your screen")
+                }
             }
             .shadow(color: .black.opacity(expanded ? 0.55 : 0), radius: 22, y: 8)
             .contentShape(shape)
@@ -69,6 +77,7 @@ struct NotchRootView: View {
         .animation(.easeInOut(duration: 0.35), value: glowing)
         .animation(.spring(response: 0.25, dampingFraction: 0.9), value: notch.sizeAdjust)
         .animation(.easeInOut(duration: 0.2), value: notch.isTuningSize)
+        .animation(.easeInOut(duration: 0.3), value: notch.isScreenReadFlashing)
         .environment(\.colorScheme, .dark)
     }
 }

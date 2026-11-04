@@ -75,6 +75,21 @@ final class NotchViewModel {
     var sizeAdjust: CGSize = .zero
     /// Makes the overlay panel key so the composer can receive typing.
     @ObservationIgnored var requestKeyWindow: () -> Void = {}
+    /// Share-screen choice for the next message from the composer's eye button (nil: automatic).
+    var screenOverride: Bool?
+    /// Briefly true after the agent reads the screen, so it never happens unnoticed.
+    private(set) var isScreenReadFlashing = false
+    @ObservationIgnored private var flashTask: Task<Void, Never>?
+
+    func flashScreenRead() {
+        isScreenReadFlashing = true
+        flashTask?.cancel()
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            self?.isScreenReadFlashing = false
+        }
+    }
 
     /// The minimized notch frame. Its visible body matches the detected hardware notch (the
     /// concave top "ears" extend past it on each side) plus the user's fine-tuning.

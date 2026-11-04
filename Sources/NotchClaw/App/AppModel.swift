@@ -12,6 +12,10 @@ final class AppModel {
     let voice: VoiceController
     let notch: NotchViewModel
     let updater: Updater
+    let screenReader: ScreenReader
+    let screenNode: ScreenNode
+    @ObservationIgnored let edgeGlow = ScreenEdgeGlow()
+    @ObservationIgnored private var visionWarmedUp = false
     @ObservationIgnored let hotKey: HotKey
     @ObservationIgnored var openSettings: () -> Void = {}
 
@@ -27,6 +31,8 @@ final class AppModel {
         voice = VoiceController()
         notch = NotchViewModel()
         updater = Updater()
+        screenReader = ScreenReader()
+        screenNode = ScreenNode(operatorClient: gateway, settings: settings, reader: screenReader)
         hotKey = HotKey()
 
         notch.sizeAdjust = CGSize(width: settings.notchWidthAdjust, height: settings.notchHeightAdjust)
@@ -34,6 +40,17 @@ final class AppModel {
         session.onAssistantOutput = { [weak self] in self?.assistantProduced() }
         session.onNeedsAdmin = { [weak self] in self?.openAdminSettings() }
         session.onSwitchSession = { [weak self] key in self?.switchSession(to: key) }
+        session.captureScreen = { [weak self] maxBytes in
+            guard let self, self.settings.visualIntelligence else { throw ScreenReadError.disabled }
+            var options = ScreenReader.Options()
+            options.maxBytes = maxBytes
+            return try await self.screenReader.capture(options)
+        }
+        screenNode.onAgentRead = { [weak self] result in self?.agentReadScreen(result) }
+        screenReader.onReading = { [weak self] screen in
+            guard let self else { return }
+            if let screen { self.edgeGlow.begin(on: screen) } else { self.edgeGlow.end() }
+        }
         voice.onFinished = { [weak self] text in self?.handleTranscript(text) }
         voice.onFailed = { [weak self] in self?.voiceFailed() }
         hotKey.onPress = { [weak self] in self?.pushToTalkPressed() }
@@ -44,6 +61,53 @@ final class AppModel {
         applyConnectionSettings()
         applyHotKey()
         observeNotchSize()
+        observeScreenNode()
+    }
+
+    /// The node follows the operator connection and the visual intelligence switch.
+    private func observeScreenNode() {
+        withObservationTracking {
+            _ = gateway.state
+            _ = settings.visualIntelligence
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.screenNode.apply()
+                self?.warmUpVisionIfNeeded()
+                self?.observeScreenNode()
+            }
+        }
+        screenNode.apply()
+        warmUpVisionIfNeeded()
+    }
+
+    private func warmUpVisionIfNeeded() {
+        guard settings.visualIntelligence, !visionWarmedUp else { return }
+        visionWarmedUp = true
+        ScreenReader.warmUp()
+    }
+
+    // MARK: Visual intelligence
+
+    /// Whether a message should carry a screenshot: the composer's eye toggle wins, otherwise
+    /// NotchClaw attaches the screen when the message refers to it.
+    func shouldShareScreen(for text: String, override: Bool? = nil) -> Bool {
+        guard settings.visualIntelligence, !text.trimmed.hasPrefix("/") else { return false }
+        if let override { return override }
+        return settings.autoAttachScreen && ScreenIntent.refersToScreen(text)
+    }
+
+    /// The agent looked at the screen through the node: say so, so it never happens unnoticed.
+    private func agentReadScreen(_ result: Result<ScreenSnapshot, ScreenReadError>) {
+        switch result {
+        case .success(let snapshot):
+            let place = snapshot.appName.map { " (\($0))" } ?? ""
+            session.showToast("\(settings.resolvedName) looked at your screen\(place)")
+            notch.flashScreenRead()
+        case .failure(.permissionDenied):
+            session.showToast("Allow Screen Recording so \(settings.resolvedName) can see your screen")
+        case .failure:
+            break
+        }
     }
 
     /// Keeps the minimized notch in sync with the Settings fine-tuner, live.
@@ -80,7 +144,7 @@ final class AppModel {
         updater.checkForUpdates()
     }
 
-    enum SettingsTab: Hashable { case gateway, agent, notch, voice, updates }
+    enum SettingsTab: Hashable { case gateway, agent, notch, voice, screen, updates }
 
     /// The Settings tab and window visibility decide when the notch shows its tuning outline.
     var settingsTab: SettingsTab = .gateway { didSet { updateTuning() } }
@@ -147,7 +211,7 @@ final class AppModel {
             perform(command)
             clearBubble(after: 2.5, collapse: true)
         } else if settings.autoSendVoice {
-            session.send(text)
+            session.send(text, shareScreen: shouldShareScreen(for: text))
             // Stay open on the home screen while the agent thinks; the reply opens chat.
         } else {
             spokenText = nil
