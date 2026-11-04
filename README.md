@@ -66,9 +66,11 @@
   </tr>
 </table>
 
-- Ask "is this a good deal?", "what's this error?", "summarize this page", or "translate this", typed or spoken. NotchClaw reads your screen on-device and sends it along with your message.
+- Ask about your screen: NotchClaw reads your screen on-device and sends it along with your message.
 
-- Your agent can also look on its own when a request needs it. The 👁 button shows when your screen is shared, and **Settings › Screen** turns it all off.
+- Your agent can also look at the screen on its own when a request needs it. 
+
+> The 👁 button shows when your screen is shared, and **Settings › Screen** turns it all off.
 
 ### Rich replies
 

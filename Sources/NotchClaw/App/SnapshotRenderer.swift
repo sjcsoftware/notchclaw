@@ -259,17 +259,9 @@ private struct MockWorkArea: View {
     private var productListing: some View {
         HStack(alignment: .top, spacing: 22) {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(LinearGradient(colors: [Color(white: 0.24), Color(white: 0.15)], startPoint: .top, endPoint: .bottom))
+                .fill(Color(white: 0.93))
                 .frame(width: 170, height: 170)
-                .overlay(
-                    VStack(spacing: 10) {
-                        Image(systemName: "fanblades.fill").font(.system(size: 34))
-                        HStack(spacing: 18) {
-                            Image(systemName: "fanblades.fill").font(.system(size: 26))
-                            Image(systemName: "fanblades.fill").font(.system(size: 26))
-                        }
-                    }
-                    .foregroundStyle(.white.opacity(0.55)))
+                .overlay(MockGraphicsCard().frame(width: 150))
             VStack(alignment: .leading, spacing: 9) {
                 Text("PC PARTS DEPOT").font(.system(size: 12, weight: .bold)).foregroundStyle(.orange)
                 Text("RTX 5070 Ti 16 GB Graphics Card").font(.system(size: 24, weight: .bold))
@@ -306,6 +298,68 @@ private struct MockWorkArea: View {
                 .lineSpacing(5)
                 .foregroundStyle(.primary.opacity(0.85))
         }
+    }
+}
+
+/// A cute three-fan graphics card for the mock store page.
+private struct MockGraphicsCard: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                // Shroud with three fans and an accent stripe.
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.1)], startPoint: .top, endPoint: .bottom))
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color(white: 0.35), lineWidth: 1)
+                    VStack {
+                        Capsule()
+                            .fill(LinearGradient(colors: [Color(red: 0.45, green: 0.9, blue: 0.4), Color(red: 0.2, green: 0.75, blue: 0.95)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(height: 3)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 5)
+                        Spacer()
+                    }
+                    HStack(spacing: 4) {
+                        ForEach(0..<3) { _ in fan }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 6)
+                }
+                .frame(height: 58)
+                // Metal I/O bracket.
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(LinearGradient(colors: [Color(white: 0.85), Color(white: 0.6)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 7, height: 66)
+                    .offset(y: 4)
+            }
+            // Gold PCIe connector.
+            HStack(spacing: 1.2) {
+                ForEach(0..<18) { _ in
+                    Rectangle().fill(Color(red: 0.92, green: 0.72, blue: 0.25)).frame(width: 2.6, height: 6)
+                }
+            }
+            .padding(.horizontal, 3)
+            .background(Color(red: 0.12, green: 0.4, blue: 0.22))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 26)
+        }
+        .shadow(color: .black.opacity(0.3), radius: 5, y: 3)
+    }
+
+    private var fan: some View {
+        ZStack {
+            Circle().fill(Color(white: 0.06))
+            Circle().strokeBorder(Color(white: 0.4), lineWidth: 1.2)
+            Image(systemName: "fanblades.fill")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .padding(7)
+                .foregroundStyle(Color(white: 0.6))
+            Circle().fill(Color(white: 0.25)).frame(width: 9, height: 9)
+        }
+        .frame(width: 40, height: 40)
     }
 }
 
