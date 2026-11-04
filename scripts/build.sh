@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds NotchClaw.app (arm64, release) and a drag-to-install DMG.
-#   scripts/build.sh            -> dist/NotchClaw.app + dist/NotchClaw-<version>.dmg
+#   scripts/build.sh            -> dist/NotchClaw.app, NotchClaw-<version>.dmg and .zip (+ .sha256 files)
 #   scripts/build.sh --desktop  -> also copies the DMG to ~/Desktop
 set -euo pipefail
 
@@ -51,6 +51,16 @@ ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "NotchClaw $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 rm -rf "$STAGE"
 echo "    $DMG"
+
+echo "==> Creating zip (used by in-app updates)"
+ZIP="$DIST/NotchClaw-$VERSION.zip"
+rm -f "$ZIP"
+ditto -c -k --keepParent "$APP" "$ZIP"
+echo "    $ZIP"
+
+echo "==> Checksums"
+(cd "$DIST" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256" \
+  && shasum -a 256 "$(basename "$ZIP")" > "$(basename "$ZIP").sha256")
 
 if [[ "${1:-}" == "--desktop" ]]; then
   cp "$DMG" "$HOME/Desktop/"

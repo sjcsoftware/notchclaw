@@ -11,6 +11,7 @@ final class AppModel {
     let session: AgentSession
     let voice: VoiceController
     let notch: NotchViewModel
+    let updater: Updater
     @ObservationIgnored let hotKey: HotKey
     @ObservationIgnored var openSettings: () -> Void = {}
 
@@ -25,6 +26,7 @@ final class AppModel {
         session = AgentSession(gateway: gateway, settings: settings)
         voice = VoiceController()
         notch = NotchViewModel()
+        updater = Updater()
         hotKey = HotKey()
 
         notch.sizeAdjust = CGSize(width: settings.notchWidthAdjust, height: settings.notchHeightAdjust)
@@ -71,7 +73,14 @@ final class AppModel {
         openSettings()
     }
 
-    enum SettingsTab: Hashable { case gateway, agent, notch, voice }
+    /// Opens Settings on the Updates tab and starts a check, so progress is visible.
+    func checkForUpdates() {
+        settingsTab = .updates
+        openSettings()
+        updater.checkForUpdates()
+    }
+
+    enum SettingsTab: Hashable { case gateway, agent, notch, voice, updates }
 
     /// The Settings tab and window visibility decide when the notch shows its tuning outline.
     var settingsTab: SettingsTab = .gateway { didSet { updateTuning() } }

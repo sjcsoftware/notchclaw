@@ -6,6 +6,7 @@ Thanks for helping! NotchClaw is a small, dependency-free macOS app, and we'd li
 - [How it works](#how-it-works)
 - [Guidelines](#guidelines)
 - [Commits and PRs](#commits-and-prs)
+- [Releases](#releases)
 - [Privacy and security](#privacy-and-security)
 - [Troubleshooting](#troubleshooting)
 
@@ -34,7 +35,7 @@ NotchClaw is an operator client for the [OpenClaw Gateway WebSocket protocol](ht
 
 ```
 Sources/NotchClaw/
-├── App/        main, AppDelegate (menus, status item, settings window), AppModel (wiring)
+├── App/        main, AppDelegate (menus, status item, settings window), AppModel (wiring), Updater
 ├── Gateway/    GatewayClient (handshake, RPC, events, reconnect), DeviceIdentity (Ed25519), JSON
 ├── Agent/      AgentSession (chat stream, history, approvals, model/effort/compact, usage, images)
 ├── Notch/      NotchController (panel, hover, click-through), Home/Chat views, glow & animations
@@ -63,11 +64,27 @@ Sources/NotchClaw/
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat(notch): …`, `fix(voice): …`).
 - Keep PRs focused, and describe how you tested (real gateway, mock gateway, or both).
 
+## Releases
+
+In-app updates (`App/Updater.swift`) read GitHub's `releases/latest` for `sjcsoftware/notchclaw`, so a release has to look like this:
+
+1. Bump `VERSION`, add a `CHANGELOG.md` entry, commit, and push to `main`.
+2. Run `scripts/build.sh`. It writes `NotchClaw-<version>.dmg`, `NotchClaw-<version>.zip`, and a `.sha256` file for each to `dist/`.
+3. Publish a non-draft, non-prerelease release tagged `v<version>` with all four files:
+
+   ```bash
+   gh release create v<version> dist/NotchClaw-<version>.{dmg,zip}{,.sha256} --title "NotchClaw <version>" --notes "…"
+   ```
+
+The updater installs only if the release's version is newer than the running app's. It also requires the **zip** (the DMG is for manual installs) and a checksum (GitHub's asset digest or the `.zip.sha256` file). The unpacked app has to pass `codesign --verify --strict` and carry the same bundle ID and version as the tag. If the zip is missing, the update fails with a "try again in a few minutes" message, so upload it together with the DMG.
+
+To test an update locally without publishing anything, run a debug build bundled as an older version with `NOTCHCLAW_UPDATE_TEST=1` and `NOTCHCLAW_UPDATE_FEED=<url of a releases/latest-shaped JSON>`. Both are DEBUG-only.
+
 ## Privacy and security
 
 - The gateway token and device key are stored in `~/Library/Application Support/NotchClaw/credentials.json` with `0600` permissions.
 - Speech is transcribed by **Apple's Speech framework**, on-device when the model is available. Audio is only captured while you hold the shortcut.
-- NotchClaw talks only to the gateway you configure. It has no analytics or telemetry.
+- NotchClaw talks only to the gateway you configure, plus GitHub (`api.github.com` and the release download) when you click **Check for Updates**. It has no analytics or telemetry.
 
 ## Troubleshooting
 

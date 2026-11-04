@@ -20,6 +20,9 @@ struct SettingsView: View {
             VoiceSettings(app: app)
                 .tabItem { Label("Voice", systemImage: "mic") }
                 .tag(AppModel.SettingsTab.voice)
+            UpdateSettings(app: app)
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag(AppModel.SettingsTab.updates)
         }
         .frame(width: 520)
         .frame(minHeight: 430)
@@ -288,6 +291,97 @@ private struct NotchSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Updates
+
+private struct UpdateSettings: View {
+    let app: AppModel
+
+    private var updater: Updater { app.updater }
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Installed version") {
+                    Text(installedVersion).monospacedDigit().textSelection(.enabled)
+                }
+                if let from = updater.updatedFrom, updater.phase == .idle {
+                    Label("Updated from \(from) to \(AppInfo.version)", systemImage: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                }
+                status
+                HStack {
+                    if let latest = updater.latest {
+                        Link("Release notes for \(latest.version.description)", destination: latest.pageURL)
+                    }
+                    Spacer()
+                    Button("Check for Updates") { updater.checkForUpdates() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(updater.isBusy)
+                }
+            } header: {
+                Text("NotchClaw")
+            } footer: {
+                Text("Checks GitHub for the newest release. If there is one, NotchClaw downloads it, verifies its checksum and signature, replaces itself, and restarts. Your settings, token, and device approval are kept. macOS may ask for microphone access again afterwards, because each build is signed ad hoc.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var installedVersion: String {
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
+        return AppInfo.version + (build.map { " (\($0))" } ?? "")
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch updater.phase {
+        case .idle:
+            EmptyView()
+        case .checking:
+            LabeledContent("Status") {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking GitHub…")
+                }
+            }
+        case .upToDate(let version):
+            LabeledContent("Status") {
+                Label("You're up to date (\(version))", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        case .downloading(let version, let fraction):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Downloading NotchClaw \(version)…")
+                ProgressView(value: fraction)
+                    .accessibilityLabel("Download progress")
+            }
+        case .installing(let version):
+            LabeledContent("Status") {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Installing \(version)…")
+                }
+            }
+        case .relaunching(let version):
+            LabeledContent("Status") {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Restarting into \(version)…")
+                }
+            }
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 8) {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+                Link("Open the Releases page", destination: Updater.releasesPage)
+                    .font(.callout)
+            }
+        }
     }
 }
 

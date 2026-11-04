@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+- **Check for Updates.** A new **Settings › Updates** tab (also in the app menu and the menu bar icon's menu) checks GitHub for the newest release. If there is one, NotchClaw downloads it, verifies its SHA-256 checksum, code signature, bundle ID, and version, swaps itself in place, and restarts. When it comes back, Settings opens to show which version you updated from. Your settings, gateway token, device identity, and approvals are kept, because they live outside the app bundle. If NotchClaw can't replace itself (for example it's running from the DMG or a read-only folder), it says why and links to the Releases page.
+- Releases now include `NotchClaw-x.y.z.zip` (plus a `.sha256`) next to the DMG. In-app updates use the zip, so they never need to mount a disk image.
+
 ## 0.7.0
 - **LaTeX math in replies.** Equations are typeset instead of showing raw TeX. Inline math (`\(…\)`, `$…$`) sits on the text baseline. Display math (`\[…\]`, `$$…$$`, or a bare `\begin{align}`) is centered and scrolls sideways when it's wider than the chat. Supported: fractions, roots, sub- and superscripts, sums and integrals with limits, `\left…\right` delimiters, matrices, `cases`, `aligned`, accents, `\boxed`, `\text`, Greek, `\mathbb`/`\mathcal`/`\mathbf`, and the usual operators and arrows. Math is set in the STIX Two Math font that ships with macOS, with no new dependencies. Prices like "$5 and $10" stay plain text. Right-click an equation to copy its LaTeX.
 

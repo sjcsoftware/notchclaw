@@ -20,7 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
         updateStatusItem()
         observeMenuBarSetting()
-        if GatewayClient.normalizedURL(model.settings.gatewayURL) == nil || isFirstLaunch {
+        if model.updater.updatedFrom != nil {
+            // Back from a self-update: show where it happened, with the new version.
+            model.settingsTab = .updates
+            showSettings()
+        } else if GatewayClient.normalizedURL(model.settings.gatewayURL) == nil || isFirstLaunch {
             showSettings()
         }
     }
@@ -70,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleNotch() { notchController?.toggle() }
+    @objc private func checkForUpdates() { model.checkForUpdates() }
     @objc private func reconnect() { model.gateway.reconnectNow(reason: "menu") }
     @objc private func openAbout() {
         NSApp.activate(ignoringOtherApps: true)
@@ -88,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "NotchClaw")
         appMenu.addItem(withTitle: "About NotchClaw", action: #selector(openAbout), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
@@ -153,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "About NotchClaw", action: #selector(openAbout), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit NotchClaw", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

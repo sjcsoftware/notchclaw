@@ -204,6 +204,11 @@ extension VoiceController {
 @MainActor
 enum DebugHooks {
     static func install(_ model: AppModel) {
+        if ProcessInfo.processInfo.environment["NOTCHCLAW_UPDATE_TEST"] != nil {
+            // Runs a real self-update (bundle this debug build with an older version to exercise it).
+            model.checkForUpdates()
+            return
+        }
         if ProcessInfo.processInfo.environment["NOTCHCLAW_HISTORY_TEST"] != nil {
             // Pages back through a long transcript, first via the model, then via the real UI.
             Task {

@@ -74,6 +74,8 @@
 
 - It reconnects in under a second when Wi‑Fi returns or the Mac wakes, and shows a calm offline state in between.
 
+- **Settings › Updates › Check for Updates** installs the newest release from GitHub and restarts NotchClaw, keeping your settings.
+
 - Swift, SwiftUI, and AppKit with zero third-party dependencies, at about 2 MB.
 
 ---
@@ -89,6 +91,8 @@
 1. Download the latest `NotchClaw-x.y.z.dmg` from [**Releases**](https://github.com/sjcsoftware/notchclaw/releases).
 2. Open it and drag **NotchClaw** into **Applications**.
 3. Launch it from applications.
+
+After that, update from **Settings › Updates › Check for Updates**. It downloads the newest release, replaces the app, and restarts it with your settings intact.
 
 ### Build from source
 

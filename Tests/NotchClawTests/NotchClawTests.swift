@@ -312,3 +312,53 @@ struct SessionPickerTests {
         #expect(!AgentSession.isBackgroundSession(["key": "agent:main:main"]))
     }
 }
+
+struct UpdaterTests {
+    @Test func testVersionOrdering() throws {
+        let v = { (s: String) in try #require(AppVersion(s)) }
+        #expect(try v("0.7.0") < v("0.8.0"))
+        #expect(try v("0.7.9") < v("0.7.10"))
+        #expect(try v("v1.0") == v("1.0.0"))
+        #expect(try v("1.0.0-beta.2") == v("1.0.0"))
+        #expect(try !(v("0.8.0") < v("0.8.0")))
+        #expect(try v("0.10.0") > v("0.9.9"))
+        #expect(AppVersion("dev") == nil)
+        #expect(AppVersion("1..2") == nil)
+        #expect(AppVersion("") == nil)
+    }
+
+    @Test func testParsesLatestReleaseAndPicksTheZip() throws {
+        let hex = String(repeating: "ab", count: 32)
+        let json = """
+        {"tag_name":"v0.8.0","body":"notes","html_url":"https://github.com/sjcsoftware/notchclaw/releases/tag/v0.8.0",
+         "draft":false,"prerelease":false,"assets":[
+          {"name":"NotchClaw-0.8.0.dmg","browser_download_url":"https://example.com/NotchClaw-0.8.0.dmg","digest":null},
+          {"name":"NotchClaw-0.8.0.zip.sha256","browser_download_url":"https://example.com/NotchClaw-0.8.0.zip.sha256","digest":null},
+          {"name":"NotchClaw-0.8.0.zip","browser_download_url":"https://example.com/NotchClaw-0.8.0.zip","digest":"sha256:\(hex)"}
+        ]}
+        """
+        let release = try UpdateRelease.parse(Data(json.utf8))
+        #expect(release.version == AppVersion("0.8.0"))
+        #expect(release.archiveName == "NotchClaw-0.8.0.zip")
+        #expect(release.archiveURL?.absoluteString == "https://example.com/NotchClaw-0.8.0.zip")
+        #expect(release.sha256 == hex)
+        #expect(release.checksumURL?.absoluteString == "https://example.com/NotchClaw-0.8.0.zip.sha256")
+    }
+
+    @Test func testOlderReleaseWithOnlyADMGStillParses() throws {
+        // Releases before in-app updates have no zip; a version check against them must still work.
+        let json = #"{"tag_name":"v0.7.0","html_url":"https://github.com/x","assets":[{"name":"NotchClaw-0.7.0.dmg","browser_download_url":"https://example.com/a.dmg"}]}"#
+        let release = try UpdateRelease.parse(Data(json.utf8))
+        #expect(release.version == AppVersion("0.7.0"))
+        #expect(release.archiveURL == nil)
+        #expect(release.checksumURL == nil)
+    }
+
+    @Test func testChecksumParsing() {
+        let hex = "7dfedd5bab758314d64a6c6b978d21b24e80d20a684f74b8edfcb9283673a535"
+        #expect(UpdateRelease.parseDigest("\(hex)  NotchClaw-0.7.0.dmg\n") == hex)
+        #expect(UpdateRelease.parseDigest("sha256:\(hex.uppercased())") == hex)
+        #expect(UpdateRelease.parseDigest("not-a-hash  file.dmg") == nil)
+        #expect(UpdateRelease.parseDigest("") == nil)
+    }
+}
