@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.3
+- **New app icon.** A coral lobster claw reaching down out of the MacBook notch, on an indigo-to-violet background. It's drawn by `scripts/make-icon.swift` at every size, with glows scaled so the small Dock and menu sizes stay crisp.
+
 ## 1.0.2
 - Fix: Screen Recording (and microphone) permission showed as on in System Settings but NotchClaw still wasn't allowed after an update. Builds were signed ad hoc, so macOS tied each grant to one exact build. Builds are now signed with a requirement based on the bundle identifier, so permissions carry over to later updates.
 - **Reset Permission** buttons in **Settings › Screen** and **Settings › Voice** clear the stale entry so macOS asks again. Use them once after updating to 1.0.2 if access is on but not working, then quit and reopen NotchClaw.
