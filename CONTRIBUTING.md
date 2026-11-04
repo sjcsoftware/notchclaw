@@ -74,7 +74,7 @@ Sources/NotchClaw/
 In-app updates (`App/Updater.swift`) read GitHub's `releases/latest` for `sjcsoftware/notchclaw`, so a release has to look like this:
 
 1. Bump `VERSION`, add a `CHANGELOG.md` entry, commit, and push to `main`.
-2. Run `scripts/build.sh`. It writes `NotchClaw-<version>.dmg`, `NotchClaw-<version>.zip`, and a `.sha256` file for each to `dist/`.
+2. Run `scripts/build.sh`. It signs ad hoc with the designated requirement `identifier "dev.notchclaw.app"` (rather than the default cdhash), so users' Screen Recording and Microphone grants survive updates. It writes `NotchClaw-<version>.dmg`, `NotchClaw-<version>.zip`, and a `.sha256` file for each to `dist/`.
 3. Publish a non-draft, non-prerelease release tagged `v<version>` with all four files:
 
    ```bash
@@ -103,7 +103,7 @@ To test an update locally without publishing anything, run a debug build bundled
 | Holding <kbd>⌥ Space</kbd> does nothing | Another app may own that shortcut (Settings › Voice warns about this); pick a different one |
 | "Turn on Dictation…" in the bubble | Enable **System Settings › Keyboard › Dictation**, or allow Speech Recognition |
 | No usage meter | The gateway's model isn't using a Codex/ChatGPT login, or **Show Codex usage** is off |
-| macOS asks for mic access again after an update | Expected with ad-hoc signed builds; each build is a new signature |
-| "Sent without screen · Screen Recording is off" | Allow NotchClaw in **System Settings › Privacy & Security › Screen & System Audio Recording**, then quit and reopen it (also after updates, because builds are signed ad hoc) |
+| Microphone or Screen Recording is on in System Settings but NotchClaw says not allowed | The grant belongs to a build from before 1.0.2. Click **Reset Permission** (Settings › Screen or Voice), allow again, then quit and reopen |
+| "Sent without screen · Screen Recording is off" | Allow NotchClaw in **System Settings › Privacy & Security › Screen & System Audio Recording**, then quit and reopen it |
 | Settings › Screen says "Waiting for approval" | Turn on **Admin access** (NotchClaw then approves itself) or run the command shown there on the gateway host |
 | A screenshot went out without OCR text | Vision was still loading its models (only right after launch); the image itself was sent |

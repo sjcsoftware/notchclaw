@@ -306,6 +306,7 @@ private struct ScreenSettings: View {
     @State private var preview: NSImage?
     @State private var testResult: String?
     @State private var copied: String?
+    @State private var resetNote: String?
 
     private var node: ScreenNode { app.screenNode }
 
@@ -337,12 +338,15 @@ private struct ScreenSettings: View {
                     }
                     Spacer()
                     if !permitted {
-                        Button("Request Access") {
-                            ScreenReader.requestPermission()
-                            permitted = ScreenReader.hasPermission
-                        }
+                        Button("Reset Permission", action: resetScreenPermission)
+                            .help("Use this if NotchClaw is already switched on in System Settings but still not allowed")
                     }
                     Button("Open Privacy Settings") { ScreenReader.openPrivacySettings() }
+                }
+                if !permitted {
+                    Text(resetNote ?? "Already on in System Settings? Click Reset Permission, allow NotchClaw again, then quit and reopen.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top, spacing: 12) {
                     if let preview {
@@ -440,6 +444,16 @@ private struct ScreenSettings: View {
             Label("Ready: your agent can look when needed", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        }
+    }
+
+    private func resetScreenPermission() {
+        if PrivacyReset.reset(["ScreenCapture"]) {
+            ScreenReader.requestPermission()
+            resetNote = "Reset. Allow NotchClaw in the prompt or in System Settings, then click Quit & Reopen."
+        } else {
+            ScreenReader.openPrivacySettings()
+            resetNote = "Couldn't reset automatically. In System Settings, select NotchClaw, click −, add it again, then quit and reopen."
         }
     }
 
@@ -619,6 +633,18 @@ private struct VoiceSettings: View {
                             speechStatus = SFSpeechRecognizer.authorizationStatus()
                         }
                     }
+                    Button("Reset Permission") {
+                        if PrivacyReset.reset(["Microphone", "SpeechRecognition"]) {
+                            Task {
+                                _ = await VoiceController.ensurePermissions()
+                                micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+                                speechStatus = SFSpeechRecognizer.authorizationStatus()
+                            }
+                        } else {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                        }
+                    }
+                    .help("Use this if NotchClaw is already switched on in System Settings but still not allowed")
                     Button("Open Privacy Settings") {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
                     }

@@ -37,8 +37,12 @@ swift scripts/make-icon.swift "$ICONSET" >/dev/null
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET"
 
-echo "==> Signing (ad-hoc)"
-codesign --force --deep --sign - --entitlements Resources/NotchClaw.entitlements --options runtime "$APP"
+echo "==> Signing (ad-hoc, stable requirement)"
+# An ad-hoc signature's default designated requirement is the build's cdhash, so macOS privacy
+# grants (Screen Recording, Microphone) stop matching after every update. Pinning the requirement
+# to the bundle identifier keeps those grants across updates.
+codesign --force --deep --sign - --entitlements Resources/NotchClaw.entitlements --options runtime \
+  -r='designated => identifier "dev.notchclaw.app"' "$APP"
 codesign --verify --strict "$APP"
 
 echo "==> Creating DMG"

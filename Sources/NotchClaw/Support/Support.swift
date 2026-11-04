@@ -46,6 +46,34 @@ extension Comparable {
     func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
 }
 
+/// Clears NotchClaw's macOS privacy entries so the system asks again. Needed once for builds
+/// signed before the stable signing requirement: their stored grant names an older build, so
+/// System Settings shows the switch on while macOS keeps denying access.
+enum PrivacyReset {
+    /// `services` are tccutil names such as "ScreenCapture", "Microphone", "SpeechRecognition".
+    /// Returns false if any reset failed (the user can still remove the entry in System Settings).
+    static func reset(_ services: [String]) -> Bool {
+        guard let bundleId = Bundle.main.bundleIdentifier else { return false }
+        var ok = true
+        for service in services {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            process.arguments = ["reset", service, bundleId]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 { ok = false }
+            } catch {
+                ok = false
+            }
+        }
+        Log.info("Privacy reset \(services) -> \(ok)")
+        return ok
+    }
+}
+
 enum AppRelaunch {
     /// Starts a tiny shell helper that waits for this process to exit, reopens `app`, and removes
     /// `cleaning` if given, then quits.
