@@ -49,6 +49,7 @@ Sources/NotchClaw/
 - **Streaming.** It subscribes with `sessions.messages.subscribe` and renders `chat` events (`delta`, `final`, `error`), restoring history with `chat.history`.
 - **Stopping.** `AgentSession.abort()` ends everything locally first, then sends `chat.abort` without a run id (the gateway aborts the session's active and queued runs). Stopped run ids are remembered and their later events dropped. Aborts that can't get through are retried by run id after reconnecting. A run with no output for `AgentSession.startupTimeLimit` ends the same way, with an error.
 - **Controls** call `sessions.patch` (model, `thinkingLevel`), `sessions.compact`, `sessions.reset`, `chat.abort`, `exec.approval.resolve`, `usage.status`, and `artifacts.download`.
+- **API spend** (`APISpend`) adds up `sessions.usage` (`aggregates.modelDaily`, cost per day and provider) for the providers that `models.authStatus` reports as using an API key. Start the mock gateway with `MOCK_API_KEY=1` to see it.
 - **Liveness.** A tick and ping watchdog, `NWPathMonitor`, and wake notifications trigger an immediate reconnect, with exponential backoff (up to 10 s) otherwise.
 - **Visual intelligence** has two paths, both behind **Settings › Screen** (on by default):
   - *Direct.* When a message refers to the screen (`ScreenIntent`, or the composer's eye toggle), `ScreenReader` captures the active display with ScreenCaptureKit, excluding NotchClaw's own windows. OCR runs on-device with Vision, at no more than 2048 px wide (Vision's accurate recognizer can take a minute on a full Retina frame) and with a 5 s deadline. The image goes as a `chat.send` image attachment, and a `<notchclaw-screen>` block with the app, window title, and OCR text goes ahead of the message (stripped again when history loads).
@@ -105,7 +106,7 @@ To test an update locally without publishing anything, run a debug build bundled
 | "Gateway token doesn't match" | Re-enter `gateway.auth.token` in Settings › Gateway |
 | Holding <kbd>⌥ Space</kbd> does nothing | Another app may own that shortcut (Settings › Voice warns about this); pick a different one |
 | "Turn on Dictation…" in the bubble | Enable **System Settings › Keyboard › Dictation**, or allow Speech Recognition |
-| No usage meter | The gateway's model isn't using a Codex/ChatGPT login, or **Show Codex usage** is off |
+| No usage meter or API spend | The gateway's model uses neither a Codex/ChatGPT login nor an API key, or **Show usage** is off |
 | Microphone or Screen Recording is on in System Settings but NotchClaw says not allowed | The grant belongs to a build from before 1.0.2. Click **Reset Permission** (Settings › Screen or Voice), allow again, then quit and reopen |
 | "Sent without screen · Screen Recording is off" | Allow NotchClaw in **System Settings › Privacy & Security › Screen & System Audio Recording**, then quit and reopen it |
 | Settings › Screen says "Waiting for approval" | Turn on **Admin access** (NotchClaw then approves itself) or run the command shown there on the gateway host |

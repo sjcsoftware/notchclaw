@@ -52,7 +52,7 @@ struct ChatView: View {
 
 // MARK: - Header
 
-/// Shared header: `Name  model ··· (notch) ···  n%  ▬▬▬`.
+/// Shared header: `Name  model ··· (notch) ···  n%  ▬▬▬`, or `$4.21 this month` for API keys.
 struct NotchHeader: View {
     let app: AppModel
     var showsBack = false
@@ -198,7 +198,9 @@ struct UsageCluster: View {
     let app: AppModel
 
     var body: some View {
-        if app.settings.showUsage, let usage = app.session.usage, !usage.windows.isEmpty {
+        if app.settings.showUsage, app.session.showsSpend, let spend = app.session.spend {
+            SpendLabel(app: app, spend: spend)
+        } else if app.settings.showUsage, let usage = app.session.usage, !usage.windows.isEmpty {
             Button {
                 var entries: [PopupMenu.Entry] = [.header("\(usage.providerName) usage")]
                 for choice in UsageWindowChoice.allCases {
@@ -247,6 +249,67 @@ struct UsageCluster: View {
             text += " · resets \(reset.formatted(.relative(presentation: .named)))"
         }
         return text + "\nClick to choose 5h / weekly"
+    }
+}
+
+/// What the API keys cost so far. Click to choose the period and see it per provider.
+private struct SpendLabel: View {
+    let app: AppModel
+    let spend: APISpend
+
+    var body: some View {
+        let period = app.settings.spendPeriod
+        let amount = spend.total(period)
+        Button(action: showMenu) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(APISpend.format(amount))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .contentTransition(.numericText(value: amount))
+                Text(period.caption)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .animation(.snappy, value: amount)
+        }
+        .buttonStyle(.plain)
+        .help("Estimated API spend, \(period.title.lowercased())"
+            + (spend.isIncomplete ? ". Some replies have no known price, so the real amount is higher." : "")
+            + "\nClick to choose the period")
+        .accessibilityLabel("API spend \(period.title.lowercased()): \(APISpend.format(amount))")
+    }
+
+    private func showMenu() {
+        var entries: [PopupMenu.Entry] = [.header("API spend (estimated)")]
+        for choice in SpendPeriod.allCases {
+            entries.append(.item("\(choice.title) — \(APISpend.format(spend.total(choice)))", checked: app.settings.spendPeriod == choice) {
+                app.settings.spendPeriod = choice
+            })
+        }
+        let providers = spend.byProvider(app.settings.spendPeriod)
+        if providers.count > 1 {
+            entries.append(.separator)
+            entries.append(.header("\(app.settings.spendPeriod.title) by provider"))
+            for row in providers {
+                entries.append(.item("\(row.provider) — \(APISpend.format(row.cost))", enabled: false) {})
+            }
+        }
+        if let usage = app.session.usage, !usage.windows.isEmpty {
+            entries.append(.separator)
+            entries.append(.header("\(usage.providerName) usage"))
+            for window in usage.windows {
+                entries.append(.item("\(window.label) — \(Int(window.usedPercent))% used", enabled: false) {})
+            }
+        }
+        if spend.isIncomplete {
+            entries.append(.separator)
+            entries.append(.item("Some replies have no known price", enabled: false) {})
+        }
+        PopupMenu.show(entries)
     }
 }
 

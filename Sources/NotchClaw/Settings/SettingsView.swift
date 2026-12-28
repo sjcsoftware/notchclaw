@@ -286,21 +286,34 @@ private struct NotchSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show Codex usage", isOn: Binding(get: { app.settings.showUsage }, set: { app.settings.showUsage = $0 }))
-                Picker("Usage window", selection: Binding(get: { app.settings.usageWindow }, set: { app.settings.usageWindow = $0 })) {
+                Toggle("Show usage", isOn: Binding(get: { app.settings.showUsage }, set: {
+                    app.settings.showUsage = $0
+                    if $0 { app.session.refreshSpend() }
+                }))
+                Picker("Codex window", selection: Binding(get: { app.settings.usageWindow }, set: { app.settings.usageWindow = $0 })) {
                     ForEach(UsageWindowChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .disabled(!app.settings.showUsage)
-                if let usage = app.session.usage {
-                    LabeledContent("Current") {
+                Picker("API spend", selection: Binding(get: { app.settings.spendPeriod }, set: { app.settings.spendPeriod = $0 })) {
+                    ForEach(SpendPeriod.allCases) { Text($0.title).tag($0) }
+                }
+                .disabled(!app.settings.showUsage)
+                if let usage = app.session.usage, !usage.windows.isEmpty {
+                    LabeledContent("Codex now") {
                         Text(usage.windows.map { "\($0.label) \(Int($0.usedPercent))%" }.joined(separator: " · "))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let spend = app.session.spend {
+                    LabeledContent("API spend now") {
+                        Text(SpendPeriod.allCases.map { "\($0.title) \(APISpend.format(spend.total($0)))" }.joined(separator: " · "))
                             .foregroundStyle(.secondary)
                     }
                 }
             } header: {
                 Text("Usage")
             } footer: {
-                Text("Shown when the gateway's model uses a Codex (ChatGPT) login.")
+                Text("With a Codex (ChatGPT) login, the notch shows your limit. With an API key, it shows what you spent, estimated by OpenClaw from list prices.")
                     .foregroundStyle(.secondary)
             }
 

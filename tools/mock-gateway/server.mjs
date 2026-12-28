@@ -15,6 +15,9 @@
 //   MOCK_ACK_DELAY=<ms>   answer chat.send that much later (to press Stop before the run id is known)
 //   chat.abort answers ok but keeps streaming and sends no aborted event, so clients must stop by themselves.
 
+// API spend:
+//   MOCK_API_KEY=1        the session runs Claude on an API key, next to a Codex login (default: Codex only)
+
 import { WebSocketServer } from 'ws';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -27,7 +30,7 @@ const v = (name, data) => { const f = ajv.getSchema(`p#/definitions/${name}`); i
 const methodSchema = { connect: 'ConnectParams', 'chat.send': 'ChatSendParams', 'chat.history': 'ChatHistoryParams', 'chat.abort': 'ChatAbortParams',
   'sessions.patch': 'SessionsPatchParams', 'sessions.compact': 'SessionsCompactParams', 'sessions.reset': 'SessionsResetParams',
   'sessions.describe': 'SessionsDescribeParams', 'sessions.messages.subscribe': 'SessionsMessagesSubscribeParams', 'models.list': 'ModelsListParams',
-  'exec.approval.resolve': 'ExecApprovalResolveParams', 'plugin.approval.resolve': 'PluginApprovalResolveParams', 'artifacts.download': 'ArtifactsDownloadParams', 'sessions.list': 'SessionsListParams', 'sessions.create': 'SessionsCreateParams', 'sessions.messages.unsubscribe': 'SessionsMessagesUnsubscribeParams' };
+  'exec.approval.resolve': 'ExecApprovalResolveParams', 'plugin.approval.resolve': 'PluginApprovalResolveParams', 'sessions.usage': 'SessionsUsageParams', 'artifacts.download': 'ArtifactsDownloadParams', 'sessions.list': 'SessionsListParams', 'sessions.create': 'SessionsCreateParams', 'sessions.messages.unsubscribe': 'SessionsMessagesUnsubscribeParams' };
 Object.assign(methodSchema, { 'node.pluginTools.update': 'NodePluginToolsUpdateParams', 'node.skills.update': 'NodeSkillsUpdateParams',
   'node.invoke.result': 'NodeInvokeResultParams', 'node.list': 'NodeListParams', 'node.pair.list': 'NodePairListParams',
   'node.pair.approve': 'NodePairApproveParams', 'device.pair.list': 'DevicePairListParams', 'device.pair.approve': 'DevicePairApproveParams' });
@@ -46,6 +49,9 @@ const invokeNode = (params) => {
   console.log(`INVOKE ${id} -> node (${err ? 'SCHEMA-FAIL ' + err : 'schema ok'})`);
   node.ws.send(JSON.stringify({ type: 'event', event: 'node.invoke.request', payload }));
 };
+const apiKey = !!process.env.MOCK_API_KEY;
+const model = apiKey ? { model: 'claude-sonnet-5-5', modelProvider: 'anthropic' } : { model: 'gpt-5.1-codex', modelProvider: 'openai-codex' };
+let usageReads = 0;
 const sessions = [{ key: 'agent:main:main', kind: 'direct', updatedAt: Date.now() - 60000 }];
 const wss = new WebSocketServer({ port });
 console.log('mock on', port);
@@ -159,9 +165,19 @@ wss.on('connection', (ws) => {
           const hasMore = start > 0;
           return res(f.id, true, { messages: rows.slice(start, end), hasMore, ...(hasMore ? { nextOffset: offset + (end - start) } : {}), totalMessages: total, sessionKey: f.params.sessionKey });
         }
-        return res(f.id, true, { messages: [{ role: 'user', content: [{ type: 'text', text: '<notchclaw-format>x</notchclaw-format>\n\nold question' }] }, { role: 'assistant', content: [{ type: 'text', text: 'old **answer**' }] }], sessionInfo: { model: 'gpt-5.1-codex', modelProvider: 'openai-codex', thinkingLevel: 'medium', totalTokens: 1000, contextTokens: 200000 } });
-      case 'sessions.describe': return res(f.id, true, { session: { key: 'agent:main:main', model: 'gpt-5.1-codex', modelProvider: 'openai-codex', thinkingLevel: 'medium' } });
+        return res(f.id, true, { messages: [{ role: 'user', content: [{ type: 'text', text: '<notchclaw-format>x</notchclaw-format>\n\nold question' }] }, { role: 'assistant', content: [{ type: 'text', text: 'old **answer**' }] }], sessionInfo: { ...model, thinkingLevel: 'medium', totalTokens: 1000, contextTokens: 200000 } });
+      case 'sessions.describe': return res(f.id, true, { session: { key: 'agent:main:main', ...model, thinkingLevel: 'medium' } });
       case 'models.list': return res(f.id, true, { models: [{ id: 'gpt-5.1-codex', name: 'GPT-5.1 Codex', provider: 'openai-codex' }, { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' }] });
+      case 'models.authStatus': return res(f.id, true, { ts: Date.now(), providers: [
+        { provider: 'openai', displayName: 'OpenAI', status: 'ok', profiles: [{ profileId: 'openai:me', type: 'oauth', status: 'ok' }] },
+        ...(apiKey ? [{ provider: 'anthropic', displayName: 'Anthropic', status: 'static', profiles: [], apiKey: { source: 'env', envVar: 'ANTHROPIC_API_KEY' } }] : []) ] });
+      case 'sessions.usage': {
+        // The first answer is unfinished, like a gateway that's still adding up transcripts.
+        const { startDate, endDate } = f.params, first = usageReads++ === 0;
+        const row = (date, provider, model, cost) => ({ date, provider, model, tokens: 1000, cost, count: 1 });
+        const modelDaily = [row(endDate, 'openai', 'gpt-5.1-codex', 99), ...(apiKey && !first ? [row(startDate, 'anthropic', 'claude-sonnet-5-5', 3.5), row(endDate, 'anthropic', 'claude-sonnet-5-5', 0.71)] : [])];
+        return res(f.id, true, { updatedAt: Date.now(), startDate, endDate, sessions: [], totals: {}, aggregates: { modelDaily, byProvider: [] }, cacheStatus: { status: first ? 'refreshing' : 'fresh' } });
+      }
       case 'usage.status': return res(f.id, true, { updatedAt: Date.now(), providers: [{ provider: 'openai', displayName: 'Codex', plan: 'plus', windows: [{ label: '5h', usedPercent: 37, resetAt: Date.now() + 3600e3 }, { label: 'Week', usedPercent: 64 }] }] });
       case 'chat.send': {
         const runId = 'run-' + seq;

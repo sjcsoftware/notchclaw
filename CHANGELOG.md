@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+- **API spend in the notch.** When the session's model runs on an API key (Claude, for example), the top right shows what you've spent instead of the Codex meter. Click it to choose **Today**, **Last 7 days**, or **This month**, and to see the split by provider if you use more than one. The choice is also in **Settings › Notch**.
+  - The amount covers all agents and channels on your gateway. OpenClaw estimates it from tokens and list prices, so it isn't an invoice. Providers you use through a subscription login are never counted as money.
+  - With a Codex (ChatGPT) login, the 5-hour or weekly meter works as before. If you use both, the header follows the session's model.
+
 ## 1.0.4
 - **Restart and Quit buttons in Settings**, at the bottom of every tab.
 - Fix: the **Stop** button (and saying "stop") did nothing when the model or the gateway couldn't be reached. Stop now works immediately, in every state: while the model is waking, while the screen is being read or the message is being sent, mid-reply (the text so far stays), and while offline. It also denies the session's pending approval prompts. Nothing a stopped run sends later brings it back, and a stop made offline is passed on to the gateway after reconnecting.

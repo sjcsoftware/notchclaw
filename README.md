@@ -88,6 +88,8 @@
 
 - If your agent uses a ChatGPT/Codex login, the header shows your 5-hour or weekly usage (Can be set in the settings).
 
+- If your model runs on an API key (Claude, for example), the header shows what you've spent today, in the last 7 days, or this month, as estimated by OpenClaw.
+
 ### Performance
 
 - It reconnects in under a second when Wi‑Fi returns or the Mac wakes, and shows a calm offline state in between.
@@ -169,6 +171,7 @@ NotchClaw opens **Settings** on first launch. You can reopen it any time with <k
 | **Compact** | Summarize old context; the ring shows how full the context window is |
 | **Sessions** | Start a new session, switch to a recent one, or reset the current one (reset needs admin) |
 | Click the usage meter | Choose the 5h or weekly Codex window |
+| Click the API spend | Choose today, last 7 days, or this month |
 | Ask "what's this?", "summarize this page", "translate this" | Share your screen with the question (the 👁 button overrides) |
 | <kbd>Esc</kbd> in chat | Clear the draft, or go back home |
 | Move the pointer away or click elsewhere | Minimize (the 📌 pin in chat keeps it open) |

@@ -457,6 +457,22 @@ struct RunStateTests {
         #expect(errors.isEmpty)
     }
 
+    // MARK: Usage in the header
+
+    @Test func testHeaderFollowsTheSessionsModel() {
+        session.spend = APISpend(providers: ["anthropic"], entries: [])
+        session.usage = UsageInfo(providerName: "Codex", windows: [UsageWindowInfo(label: "5h", usedPercent: 10)])
+        session.sessionSettings.model = "claude-sonnet-5-5"
+        session.sessionSettings.modelProvider = "anthropic"
+        #expect(session.showsSpend)
+        session.sessionSettings.model = "openai/gpt-5.1-codex"
+        #expect(!session.showsSpend)
+        session.usage = nil
+        #expect(session.showsSpend)
+        session.spend = nil
+        #expect(!session.showsSpend)
+    }
+
     @Test func testRecentRunsForgetsTheOldestFirst() {
         var runs = RecentRuns()
         for index in 0...500 { runs.insert("\(index)") }

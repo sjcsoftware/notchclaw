@@ -510,6 +510,21 @@ enum DebugHooks {
             }
             return
         }
+        if let png = ProcessInfo.processInfo.environment["NOTCHCLAW_HOME_PNG"] {
+            // Renders the home screen with live gateway data (usage or API spend in the header).
+            Task {
+                for _ in 0..<100 where model.session.spend == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                let s = model.session
+                print("SPEND shows=\(s.showsSpend) \(SpendPeriod.allCases.map { period in "\(period)=" + (s.spend.map { APISpend.format($0.total(period)) } ?? "-") }) providers=\(s.spend?.providers.sorted() ?? [])")
+                model.notch.expand(page: .home)
+                let renderer = ImageRenderer(content: NotchRootView(app: model).frame(width: 760, height: 330)
+                    .background(Color(white: 0.3)).environment(\.notchSnapshot, true))
+                renderer.scale = 2
+                if let image = renderer.nsImage, let data = ImageExport.pngData(image) { try? data.write(to: URL(fileURLWithPath: png)) }
+                exit(0)
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["NOTCHCLAW_STOP_TEST"] != nil {
             // Stops runs in every state against the mock gateway. Set NOTCHCLAW_STARTUP_LIMIT to a few
             // seconds; at "KILL THE GATEWAY" and "START THE GATEWAY", do that.
@@ -760,7 +775,8 @@ enum DebugHooks {
             // Renders Settings › Screen offscreen (no window on screen) to a PNG.
             Task {
                 model.settingsTab = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "updates" ? .updates
-                    : ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "gateway" ? .gateway : .screen
+                    : ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "gateway" ? .gateway
+                    : ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "notch" ? .notch : .screen
                 try? await Task.sleep(for: .seconds(3))
                 let view = NSHostingView(rootView: SettingsView(app: model))
                 view.frame = NSRect(x: 0, y: 0, width: 520, height: 820)

@@ -50,6 +50,7 @@ final class AppSettings {
     var agentName: String { didSet { defaults.set(agentName, forKey: "agentName") } }
     var showUsage: Bool { didSet { defaults.set(showUsage, forKey: "showUsage") } }
     var usageWindow: UsageWindowChoice { didSet { defaults.set(usageWindow.rawValue, forKey: "usageWindow") } }
+    var spendPeriod: SpendPeriod { didSet { defaults.set(spendPeriod.rawValue, forKey: "spendPeriod") } }
     var maxHeightFraction: Double { didSet { defaults.set(maxHeightFraction, forKey: "maxHeightFraction") } }
     var maxWidthFraction: Double { didSet { defaults.set(maxWidthFraction, forKey: "maxWidthFraction") } }
     var glowOnReply: Bool { didSet { defaults.set(glowOnReply, forKey: "glowOnReply") } }
@@ -82,6 +83,7 @@ final class AppSettings {
         showUsage = defaults.object(forKey: "showUsage") as? Bool ?? true
         // A saved "daily" (offered by older versions) falls back to the 5-hour window.
         usageWindow = UsageWindowChoice(rawValue: defaults.string(forKey: "usageWindow") ?? "") ?? .fiveHour
+        spendPeriod = SpendPeriod(rawValue: defaults.string(forKey: "spendPeriod") ?? "") ?? .month
         maxHeightFraction = defaults.object(forKey: "maxHeightFraction") as? Double ?? 0.5
         maxWidthFraction = defaults.object(forKey: "maxWidthFraction") as? Double ?? (1.0 / 3.0)
         glowOnReply = defaults.object(forKey: "glowOnReply") as? Bool ?? true

@@ -19,6 +19,8 @@ final class AgentSession {
     var attention: AttentionReason?
     private(set) var approvals: [PendingApproval] = []
     var usage: UsageInfo?
+    /// What API-key providers cost; nil when everything runs on a subscription login.
+    var spend: APISpend?
     private(set) var models: [ModelOption] = []
     var sessionSettings = SessionSettings()
     private(set) var toast: String?
@@ -65,6 +67,8 @@ final class AgentSession {
     @ObservationIgnored private var usageTimer: Timer?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var usageRetries = 0
+    @ObservationIgnored private var spendTask: Task<Void, Never>?
+    @ObservationIgnored private var spendCheckedAt = Date.distantPast
 
     /// Lets the UI suppress attention while the user is already looking.
     @ObservationIgnored var isUserLooking: () -> Bool = { false }
@@ -90,7 +94,10 @@ final class AgentSession {
         gateway.onEvent = { [weak self] name, payload in self?.handleEvent(name, payload) }
         gateway.onConnected = { [weak self] in self?.didConnect() }
         usageTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshUsage() }
+            MainActor.assumeIsolated {
+                self?.refreshUsage()
+                self?.refreshSpendIfOld()
+            }
         }
     }
 
@@ -131,6 +138,7 @@ final class AgentSession {
         refreshSessionSettings()
         loadModels()
         refreshUsage()
+        refreshSpend()
         loadSessions()
     }
 
@@ -812,6 +820,49 @@ final class AgentSession {
         }
     }
 
+    /// Loads API costs after each delay (in seconds). Adding them up can take the gateway a while
+    /// the first time, so an unfinished answer is asked for again.
+    func refreshSpend(after delays: [Double] = [0]) {
+        spendTask?.cancel()
+        spendTask = Task {
+            for delay in delays {
+                try? await Task.sleep(for: .seconds(delay))
+                for attempt in 0..<8 {
+                    guard !Task.isCancelled, settings.showUsage, gateway.state.isConnected else { return }
+                    spendCheckedAt = Date()
+                    guard let result = try? await gateway.request("sessions.usage", APISpend.requestParams(), timeout: 60),
+                          !Task.isCancelled
+                    else { break }
+                    let auth = try? await gateway.request("models.authStatus", .object([:]), timeout: 20)
+                    guard !Task.isCancelled else { return }
+                    let isCounting = ["refreshing", "partial"].contains(result["cacheStatus"]?["status"]?.string)
+                    if !isCounting || attempt == 7 {
+                        // Without billing details, trust what's shown over a guess.
+                        if auth?["providers"]?.array?.isEmpty == false || spend == nil {
+                            spend = APISpend.parse(usage: result, auth: auth, hasCodexLogin: usage?.windows.isEmpty == false)
+                        }
+                        break
+                    }
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+        }
+    }
+
+    /// Other devices and channels spend too, so look again now and then.
+    private func refreshSpendIfOld() {
+        if Date().timeIntervalSince(spendCheckedAt) > 300 { refreshSpend() }
+    }
+
+    /// The header shows money while the session's model is billed by API key, and otherwise the
+    /// Codex limits if there are any.
+    var showsSpend: Bool {
+        guard let spend else { return false }
+        let provider = sessionSettings.modelRef?.split(separator: "/").first.map { $0.lowercased() }
+        if let provider, spend.providers.contains(provider) { return true }
+        return usage?.windows.isEmpty ?? true
+    }
+
     nonisolated static func parseUsage(_ result: JSON) -> UsageInfo? {
         let providers = result["providers"]?.array ?? []
         func isCodex(_ p: JSON) -> Bool {
@@ -970,6 +1021,8 @@ final class AgentSession {
             }
             reconcileAttachments()
             refreshUsage()
+            // Again a little later: the gateway caches these totals for up to 30 seconds.
+            refreshSpend(after: [2, 35])
             refreshSessionSettings()
         case "aborted":
             finalizedRuns.insert(runId)
