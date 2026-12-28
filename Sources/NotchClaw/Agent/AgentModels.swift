@@ -64,6 +64,12 @@ struct PendingApproval: Identifiable, Equatable {
     var detail: String?
     var decisions: [String]
     var expiresAt: Date?
+    /// The session and run that asked, when the gateway says.
+    var sessionKey: String?
+    var runId: String?
+    var isPlugin = false
+
+    var resolveMethod: String { isPlugin ? "plugin.approval.resolve" : "exec.approval.resolve" }
 }
 
 struct UsageWindowInfo: Equatable, Identifiable {

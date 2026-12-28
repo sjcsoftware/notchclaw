@@ -27,11 +27,38 @@ final class AgentSession {
     private(set) var images: [String: NSImage] = [:]
     @ObservationIgnored private var imageLoads: Set<String> = []
 
-    @ObservationIgnored private let gateway: GatewayClient
+    /// How long a run may show no sign of life (text, tools, plan, commentary) before it counts as failed.
+    nonisolated static let startupTimeLimit: Duration = .seconds(120)
+    nonisolated static let noResponseMessage = "The model didn't respond. Check that it's reachable, then try again."
+
+    @ObservationIgnored private let gateway: any AgentGateway
     @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let startupLimit: Duration
+    /// The run the UI is following.
     @ObservationIgnored private var activeRunId: String?
+    /// The newest message sent from here that hasn't ended: its idempotency key until the
+    /// gateway names the run.
+    @ObservationIgnored private var ownRunId: String?
+    /// Every unfinished run started from here, including ones queued behind another.
+    @ObservationIgnored private var sentRuns: Set<String> = []
+    /// Messages whose `chat.send` hasn't been answered yet.
+    @ObservationIgnored private var sending: [OutgoingMessage] = []
     /// Runs whose terminal event was already handled (terminal events can be re-delivered).
-    @ObservationIgnored private var finalizedRuns: Set<String> = []
+    @ObservationIgnored private var finalizedRuns = RecentRuns()
+    /// Runs the user stopped (or that timed out). Nothing they still send is shown.
+    @ObservationIgnored private var stoppedRuns = RecentRuns()
+    /// Runs that have shown a sign of life, so the startup limit no longer applies.
+    @ObservationIgnored private var producedRuns = RecentRuns()
+    /// What the last stop ended, so a history reload keeps its message, partial reply, and error.
+    @ObservationIgnored private var lastStopped: Set<String> = []
+    @ObservationIgnored private var startupWait: StartupWait?
+    /// Events from unknown runs, held while a stopped message's run id is still unknown.
+    @ObservationIgnored private var heldEvents: [(name: String, payload: JSON)] = []
+    /// Aborts and denials the gateway hasn't received; sent again after reconnecting.
+    @ObservationIgnored private var pendingAborts: [(sessionKey: String, runId: String)] = []
+    @ObservationIgnored private var pendingDenials: [PendingApproval] = []
+    /// The session-wide abort in progress. A new message waits for it, so it can't be caught by it.
+    @ObservationIgnored private var abortRequest: Task<Void, Never>?
     /// What the user last had on screen per run, to tell genuinely new replies from repeats.
     @ObservationIgnored private var seenContent: [String: String] = [:]
     @ObservationIgnored private var reconcileTask: Task<Void, Never>?
@@ -56,9 +83,10 @@ final class AgentSession {
     /// Captures the screen for a message that shares it (nil when visual intelligence is off).
     @ObservationIgnored var captureScreen: ((_ maxBytes: Int?) async throws -> ScreenSnapshot)?
 
-    init(gateway: GatewayClient, settings: AppSettings) {
+    init(gateway: any AgentGateway, settings: AppSettings, startupLimit: Duration = AgentSession.startupTimeLimit) {
         self.gateway = gateway
         self.settings = settings
+        self.startupLimit = startupLimit
         gateway.onEvent = { [weak self] name, payload in self?.handleEvent(name, payload) }
         gateway.onConnected = { [weak self] in self?.didConnect() }
         usageTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
@@ -88,11 +116,6 @@ final class AgentSession {
         return seenContent[runId] != Self.fingerprint(item)
     }
 
-    private func rememberFinal(_ runId: String) {
-        finalizedRuns.insert(runId)
-        if finalizedRuns.count > 500 { finalizedRuns.removeAll(keepingCapacity: true); finalizedRuns.insert(runId) }
-    }
-
     nonisolated static func fingerprint(_ item: ChatItem) -> String {
         item.text.trimmed + "|" + item.images.map(\.id).joined(separator: ",")
     }
@@ -100,6 +123,7 @@ final class AgentSession {
     // MARK: Connection
 
     private func didConnect() {
+        retryPendingStops()
         Task {
             _ = try? await gateway.request("sessions.messages.subscribe", ["key": .string(sessionKey)], timeout: 10)
         }
@@ -115,9 +139,17 @@ final class AgentSession {
         if let previousKey, gateway.state.isConnected {
             Task { _ = try? await gateway.request("sessions.messages.unsubscribe", ["key": .string(previousKey)], timeout: 10) }
         }
+        for outgoing in sending where outgoing.fate == .wanted {
+            outgoing.fate = .abandoned
+            outgoing.task?.cancel()
+        }
+        sending.removeAll { !$0.isRequested }
+        heldEvents.removeAll()
+        sentRuns.removeAll()
+        lastStopped.removeAll()
         items.removeAll()
         activity = .idle
-        activeRunId = nil
+        goIdle()
         historyLoaded = false
         sessionSettings = SessionSettings()
         guard gateway.state.isConnected else { return }
@@ -133,13 +165,18 @@ final class AgentSession {
     @ObservationIgnored private var olderOffset: Int?
 
     func loadHistory() {
+        let key = sessionKey
+        // Only runs that were already going can be judged by the answer, not ones sent meanwhile.
+        var running = sentRuns.subtracting(sending.map(\.idempotencyKey))
+        if let activeRunId { running.insert(activeRunId) }
         Task {
             do {
                 let result = try await gateway.request(
                     "chat.history",
-                    ["sessionKey": .string(sessionKey), "limit": .int(Int64(Self.historyPageSize))],
+                    ["sessionKey": .string(key), "limit": .int(Int64(Self.historyPageSize))],
                     timeout: 25)
-                applyHistory(result)
+                guard key == sessionKey else { return }
+                applyHistory(result, runningAtRequest: running)
             } catch {
                 Log.error("chat.history failed: \(error.localizedDescription)")
             }
@@ -208,22 +245,85 @@ final class AgentSession {
         return restored
     }
 
-    private func applyHistory(_ result: JSON) {
+    private func applyHistory(_ result: JSON, runningAtRequest: Set<String>) {
         let restored = Self.historyItems(from: result, page: 0)
         updatePaging(result)
-        // Keep a locally-sent message that history doesn't contain yet.
-        let pendingLocal = items.filter { $0.isStreaming || ($0.role == .user && $0.runId != nil && activeRunId == $0.runId) }
-        items = restored + pendingLocal.filter { local in !restored.contains { $0.text == local.text && $0.role == local.role } }
-        if let run = result["inFlightRun"], let runId = run["runId"]?.text {
-            activeRunId = runId
-            let text = run["text"]?.string ?? ""
-            upsertAssistant(runId: runId) { $0.text = text }
-            activity = text.isEmpty ? .thinking(phase: nil) : .streaming
+        let inFlight = result["inFlightRun"]
+        let inFlightId = inFlight?["runId"]?.text
+        let listed = Set(result["sessionInfo"]?["activeRunIds"]?.array?.compactMap(\.string) ?? [])
+
+        // A run that was going when we asked and isn't any more ended while we weren't listening.
+        let current = sentRuns.union([activeRunId].compactMap { $0 })
+        let missed = runningAtRequest.filter { current.contains($0) && $0 != inFlightId && !listed.contains($0) }
+        let lastUser = restored.lastIndex { $0.role == .user }
+        let latestReply = restored[(lastUser.map { $0 + 1 } ?? 0)...].last { $0.role == .assistant }
+        // The transcript may not have reached the missed run's message; then that reply is an older one.
+        let missedMessage = items.last { $0.role == .user && $0.runId.map(missed.contains) == true }
+        let isAnswered = latestReply != nil && !missed.isEmpty
+            && (missedMessage == nil || missedMessage?.text == lastUser.map { restored[$0].text })
+
+        // Keep what history doesn't contain yet: a message just sent, a live or stopped reply, its error.
+        let keep = current.union(lastStopped)
+        let local = items.filter { item in
+            let runId = item.runId ?? ""
+            guard item.isStreaming || keep.contains(runId) else { return false }
+            // A stopped reply can share its run with commentary history already has, so compare its text.
+            let isStoppedReply = item.role == .assistant && stoppedRuns.contains(runId)
+            if restored.contains(where: {
+                $0.role == item.role && ($0.text == item.text || ($0.runId == item.runId && !isStoppedReply))
+            }) { return false }
+            guard item.role == .assistant, let latestReply else { return true }
+            if missed.contains(runId), isAnswered { return false }  // The finished reply replaces the partial one.
+            let (a, b) = (latestReply.text.trimmed, item.text.trimmed)
+            return !(isStoppedReply && (a.hasPrefix(b) || b.hasPrefix(a)))
+        }
+        let sentMessages = Dictionary(
+            items.filter { $0.role == .user }.compactMap { item in item.runId.map { ($0, item) } }, uniquingKeysWith: { $1 })
+        items = restored + local
+
+        let wasBusy = activity.isBusy
+        for runId in missed {
+            closeReply(runId: runId)
+            endRun(runId)
+        }
+        if let inFlight, let inFlightId {
+            let message = sentMessages[inFlightId]
+            restoreInFlight(inFlight, runId: inFlightId, hasOutput: Self.hasOutput(result, sent: message))
+        }
+        if isAnswered, wasBusy, activity == .idle {
+            onAssistantOutput?()
+            raiseAttention(.reply)
         }
         if let info = result["sessionInfo"] {
             sessionSettings.merge(row: info)
         }
         historyLoaded = true
+    }
+
+    /// Picks up a run the gateway reports as still going.
+    private func restoreInFlight(_ run: JSON, runId: String, hasOutput: Bool) {
+        if stoppedRuns.contains(runId) {
+            requestAbort(sessionKey: sessionKey, runId: runId, runs: [runId])
+            return
+        }
+        guard !finalizedRuns.contains(runId) else { return }
+        let text = run["text"]?.string ?? ""
+        activeRunId = runId
+        if progress.startedAt == nil { progress.startedAt = Date() }
+        upsertAssistant(runId: runId) { $0.text = text }
+        activity = text.isEmpty ? .thinking(phase: progress.headline) : .streaming
+        if hasOutput { noteOutput(runId) } else { watchStartup(runId) }
+    }
+
+    /// Whether history shows the in-flight run doing anything yet: text, a plan, or rows after its message.
+    nonisolated static func hasOutput(_ result: JSON, sent: ChatItem?) -> Bool {
+        if result["inFlightRun"]?["text"]?.text != nil { return true }
+        if result["inFlightRun"]?["plan"]?.isNull == false { return true }
+        let rows = result["messages"]?.array ?? []
+        guard let last = rows.lastIndex(where: { $0["role"]?.string == "user" }), last < rows.count - 1 else { return false }
+        guard let sent else { return true }
+        // The run's own message may not be in the transcript yet; then those rows are older.
+        return historyItems(from: ["messages": .array([rows[last]])], page: 0).first?.text == sent.text
     }
 
     // MARK: Sending
@@ -239,47 +339,111 @@ final class AgentSession {
         }
         let isCommand = text.hasPrefix("/")
         let capture = isCommand ? nil : (shareScreen ? captureScreen : nil)
-        let localId = UUID().uuidString
-        let idempotencyKey = UUID().uuidString.lowercased()
-        var item = ChatItem(id: localId, role: .user, text: text, runId: idempotencyKey)
+        let outgoing = OutgoingMessage(
+            itemId: UUID().uuidString, idempotencyKey: UUID().uuidString.lowercased(), sessionKey: sessionKey)
+        var item = ChatItem(id: outgoing.itemId, role: .user, text: text, runId: outgoing.idempotencyKey)
         if capture != nil { item.screen = ScreenShare(state: .capturing) }
         items.append(item)
         progress = RunProgress(startedAt: Date())
         activity = .thinking(phase: capture == nil ? nil : "Reading your screen")
         attention = nil
 
+        // Behind another run, the wait starts when this message's turn comes.
+        let isQueued = activeRunId != nil || ownRunId != nil
+        lastStopped.removeAll()
+        activeRunId = nil
+        ownRunId = outgoing.idempotencyKey
+        sentRuns.insert(outgoing.idempotencyKey)
+        sending.append(outgoing)
+        if !isQueued { watchStartup(outgoing.idempotencyKey) }
+
         let formatted = (settings.injectMarkdownInstruction && !isCommand)
             ? Self.markdownInstruction + "\n\n" + text
             : text
-        Task {
-            var message = formatted
-            var params: [String: JSON] = [
-                "sessionKey": .string(sessionKey),
-                "idempotencyKey": .string(idempotencyKey),
-            ]
-            if let capture {
-                do {
-                    let snapshot = try await capture(gateway.maxImageBytes)
-                    message = ScreenContext.block(for: snapshot) + "\n\n" + formatted
-                    params["attachments"] = [Self.attachment(for: snapshot)]
-                    setScreen(localId, ScreenShare(state: .attached, app: snapshot.appDescription))
-                } catch {
-                    Log.error("Screen capture for message failed: \(error.localizedDescription)")
-                    setScreen(localId, ScreenShare(state: .unavailable(Self.shortReason(error))))
-                }
-                if activity == .thinking(phase: "Reading your screen") { activity = .thinking(phase: nil) }
-            }
-            params["message"] = .string(message)
+        outgoing.task = Task { await deliver(outgoing, message: formatted, capture: capture) }
+    }
+
+    private func deliver(
+        _ outgoing: OutgoingMessage, message formatted: String,
+        capture: ((_ maxBytes: Int?) async throws -> ScreenSnapshot)?
+    ) async {
+        var message = formatted
+        var params: [String: JSON] = [
+            "sessionKey": .string(outgoing.sessionKey),
+            "idempotencyKey": .string(outgoing.idempotencyKey),
+        ]
+        if let capture {
             do {
-                let ack = try await gateway.request("chat.send", .object(params), timeout: 45)
-                let runId = ack["runId"]?.text ?? idempotencyKey
-                activeRunId = runId
-                if let index = items.firstIndex(where: { $0.id == localId }) { items[index].runId = runId }
+                let snapshot = try await capture(gateway.maxImageBytes)
+                guard outgoing.fate == .wanted else { return }
+                message = ScreenContext.block(for: snapshot) + "\n\n" + formatted
+                params["attachments"] = [Self.attachment(for: snapshot)]
+                setScreen(outgoing.itemId, ScreenShare(state: .attached, app: snapshot.appDescription))
             } catch {
-                activity = .idle
-                appendError("Couldn't send: \(error.localizedDescription)")
+                guard outgoing.fate == .wanted else { return }
+                Log.error("Screen capture for message failed: \(error.localizedDescription)")
+                setScreen(outgoing.itemId, ScreenShare(state: .unavailable(Self.shortReason(error))))
             }
+            if activity == .thinking(phase: "Reading your screen") { activity = .thinking(phase: nil) }
         }
+        await abortRequest?.value
+        guard outgoing.fate == .wanted else { return }
+        params["message"] = .string(message)
+        outgoing.isRequested = true
+        do {
+            let ack = try await gateway.request("chat.send", .object(params), timeout: 45)
+            sendAccepted(outgoing, runId: ack["runId"]?.text ?? outgoing.idempotencyKey)
+        } catch {
+            sendFailed(outgoing, error)
+        }
+        releaseHeldEvents()
+    }
+
+    private func sendAccepted(_ outgoing: OutgoingMessage, runId: String) {
+        sending.removeAll { $0 === outgoing }
+        switch outgoing.fate {
+        case .abandoned:
+            return
+        case .stopped:
+            stoppedRuns.insert(runId)
+            requestAbort(sessionKey: outgoing.sessionKey, runId: runId, runs: [runId])
+            return
+        case .wanted:
+            break
+        }
+        let key = outgoing.idempotencyKey
+        if let index = items.firstIndex(where: { $0.id == outgoing.itemId }) { items[index].runId = runId }
+        if sentRuns.remove(key) != nil { sentRuns.insert(runId) }
+        if startupWait?.runId == key { startupWait?.runId = runId }
+        guard ownRunId == key else { return }
+        ownRunId = runId
+        activeRunId = runId
+        // Its terminal event can arrive before this answer does.
+        if finalizedRuns.contains(runId) { endRun(runId) }
+    }
+
+    private func sendFailed(_ outgoing: OutgoingMessage, _ error: Error) {
+        sending.removeAll { $0 === outgoing }
+        let key = outgoing.idempotencyKey
+        switch outgoing.fate {
+        case .abandoned:
+            return
+        case .stopped:
+            // The gateway may have accepted it anyway; it uses the idempotency key as the run id.
+            requestAbort(sessionKey: outgoing.sessionKey, runId: key, runs: [key])
+            return
+        case .wanted:
+            break
+        }
+        let message = "Couldn't send: \(error.localizedDescription)"
+        guard ownRunId == key else {
+            // A newer message is running; don't disturb it.
+            sentRuns.remove(key)
+            showToast(message)
+            return
+        }
+        endRun(key)
+        appendError(message)
     }
 
     private func setScreen(_ itemId: String, _ screen: ScreenShare) {
@@ -307,16 +471,136 @@ final class AgentSession {
         }
     }
 
+    // MARK: Stopping
+
+    /// Ends everything going on in this session. The UI goes idle right away, whether or not the
+    /// gateway can be reached.
     func abort() {
-        Task {
-            var params: [String: JSON] = ["sessionKey": .string(sessionKey)]
-            if let activeRunId { params["runId"] = .string(activeRunId) }
-            do {
-                _ = try await gateway.request("chat.abort", .object(params), timeout: 10)
-            } catch {
-                showToast("Couldn't stop: \(error.localizedDescription)")
+        stopEverything()
+        showToast("Stopped")
+    }
+
+    private func startupTimedOut() {
+        Log.error("Run \(startupWait?.runId ?? "-") produced nothing within the startup limit")
+        let runId = startupWait?.runId
+        stopEverything()
+        appendError(Self.noResponseMessage, runId: runId)
+        raiseAttention(.error, runId: runId)
+    }
+
+    private func stopEverything() {
+        var runs = sentRuns.union([activeRunId, ownRunId].compactMap { $0 })
+        runs.formUnion(items.filter(\.isStreaming).compactMap(\.runId))
+        for outgoing in sending where outgoing.fate == .wanted {
+            outgoing.fate = .stopped
+            outgoing.task?.cancel()
+            if let index = items.firstIndex(where: { $0.id == outgoing.itemId }), items[index].screen?.state == .capturing {
+                items[index].screen = nil
             }
         }
+        let unsent = Set(sending.filter { !$0.isRequested }.map(\.idempotencyKey))
+        sending.removeAll { !$0.isRequested }
+        lastStopped = runs
+        for runId in runs {
+            stoppedRuns.insert(runId)
+            closeReply(runId: runId)
+        }
+        sentRuns.removeAll()
+        goIdle()
+        // Without a run id the gateway aborts all of the session's active and queued runs, so a
+        // stale id can't turn this into a no-op.
+        requestAbort(sessionKey: sessionKey, runId: nil, runs: runs.subtracting(unsent))
+        denyApprovals(stopped: runs)
+    }
+
+    /// Sends `chat.abort`. If it can't get through, `runs` are aborted one by one after
+    /// reconnecting: by id, so a run started since then is left alone.
+    private func requestAbort(sessionKey: String, runId: String?, runs: Set<String>) {
+        guard gateway.state.isConnected else {
+            queueAborts(sessionKey: sessionKey, runs: runs)
+            return
+        }
+        var params: [String: JSON] = ["sessionKey": .string(sessionKey)]
+        if let runId { params["runId"] = .string(runId) }
+        let request = Task {
+            do {
+                _ = try await gateway.request("chat.abort", .object(params), timeout: 5)
+            } catch {
+                Log.error("chat.abort failed: \(error.localizedDescription)")
+                queueAborts(sessionKey: sessionKey, runs: runs)
+            }
+        }
+        if runId == nil { abortRequest = request }
+    }
+
+    private func queueAborts(sessionKey: String, runs: Set<String>) {
+        for runId in runs where !pendingAborts.contains(where: { $0.runId == runId }) {
+            pendingAborts.append((sessionKey, runId))
+        }
+    }
+
+    private func retryPendingStops() {
+        let aborts = pendingAborts
+        pendingAborts.removeAll()
+        for abort in aborts { requestAbort(sessionKey: abort.sessionKey, runId: abort.runId, runs: [abort.runId]) }
+        let denials = pendingDenials
+        pendingDenials.removeAll()
+        denials.forEach(deny)
+    }
+
+    /// Clears this session's approval prompts. Prompts from other sessions stay.
+    private func denyApprovals(stopped runs: Set<String>) {
+        let mine = approvals.filter { approval in
+            Self.matches(approval.sessionKey, sessionKey) || approval.runId.map(runs.contains) == true
+        }
+        guard !mine.isEmpty else { return }
+        for approval in mine {
+            removeApproval(approval.id)
+            deny(approval)
+        }
+    }
+
+    private func deny(_ approval: PendingApproval) {
+        guard gateway.state.isConnected else {
+            pendingDenials.append(approval)
+            return
+        }
+        Task {
+            do {
+                _ = try await gateway.request(
+                    approval.resolveMethod, ["id": .string(approval.id), "decision": "deny"], timeout: 15)
+            } catch {
+                // Usually the abort already withdrew it.
+                Log.info("Denying approval \(approval.id) failed: \(error.localizedDescription)")
+                if !gateway.state.isConnected { pendingDenials.append(approval) }
+            }
+        }
+    }
+
+    // MARK: Startup limit
+
+    private var isAwaitingApproval: Bool { approvals.contains { Self.matches($0.sessionKey, sessionKey) } }
+
+    /// Starts the countdown for a run that hasn't produced anything. Repeated calls don't extend it.
+    private func watchStartup(_ runId: String) {
+        guard startupWait == nil, !producedRuns.contains(runId), !finalizedRuns.contains(runId) else { return }
+        startupWait = StartupWait(runId: runId, limit: startupLimit) { [weak self] in self?.startupTimedOut() }
+        updateStartupWait()
+    }
+
+    /// The countdown stands still while the agent waits for the user.
+    private func updateStartupWait() {
+        if isAwaitingApproval { startupWait?.pause() } else { startupWait?.resume() }
+    }
+
+    private func cancelStartupWait() {
+        startupWait?.cancel()
+        startupWait = nil
+    }
+
+    private func noteOutput(_ runId: String) {
+        producedRuns.insert(runId)
+        if startupWait?.runId == runId || sentRuns.contains(runId) { cancelStartupWait() }
     }
 
     // MARK: Session settings
@@ -492,16 +776,21 @@ final class AgentSession {
     }
 
     func resolveApproval(_ approval: PendingApproval, decision: String) {
-        approvals.removeAll { $0.id == approval.id }
-        if approvals.isEmpty, attention == .needsInput { attention = nil }
+        removeApproval(approval.id)
         Task {
             do {
                 _ = try await gateway.request(
-                    "exec.approval.resolve", ["id": .string(approval.id), "decision": .string(decision)], timeout: 15)
+                    approval.resolveMethod, ["id": .string(approval.id), "decision": .string(decision)], timeout: 15)
             } catch {
                 showToast("Approval failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private func removeApproval(_ id: String) {
+        approvals.removeAll { $0.id == id }
+        if approvals.isEmpty, attention == .needsInput { attention = nil }
+        updateStartupWait()
     }
 
     // MARK: Usage
@@ -557,15 +846,15 @@ final class AgentSession {
             // A message was committed to the transcript; generated images arrive this way.
             let key = payload["sessionKey"]?.string ?? payload["key"]?.string ?? payload["session"]?["key"]?.string
             guard Self.matches(key, sessionKey), let message = payload["message"],
-                  message["role"]?.string == "assistant"
+                  message["role"]?.string == "assistant",
+                  message["__openclaw"]?["runId"]?.string.map(stoppedRuns.contains) != true
             else { return }
             attachImages(from: message)
         case "exec.approval.requested", "plugin.approval.requested":
-            handleApprovalRequested(payload)
+            handleApprovalRequested(payload, isPlugin: name.hasPrefix("plugin."))
         case "exec.approval.resolved", "plugin.approval.resolved":
             if let id = payload["id"]?.string ?? payload["approvalId"]?.string {
-                approvals.removeAll { $0.id == id }
-                if approvals.isEmpty, attention == .needsInput { attention = nil }
+                removeApproval(id)
             }
         case "sessions.changed":
             if let row = payload["session"], Self.matches(row["key"]?.string, sessionKey) {
@@ -582,6 +871,23 @@ final class AgentSession {
         }
     }
 
+    /// While a stopped message's run id is unknown, an unfamiliar run might be that one. Its events
+    /// wait until the gateway answers, then are dropped or handled.
+    private func holdIfUnknown(_ name: String, _ payload: JSON, runId: String) -> Bool {
+        guard sending.contains(where: { $0.fate == .stopped && Self.matches($0.sessionKey, sessionKey) }),
+              runId != activeRunId, !sentRuns.contains(runId), !finalizedRuns.contains(runId),
+              !items.contains(where: { $0.runId == runId })
+        else { return false }
+        heldEvents.append((name, payload))
+        return true
+    }
+
+    private func releaseHeldEvents() {
+        let held = heldEvents
+        heldEvents.removeAll()
+        for event in held { handleEvent(event.name, event.payload) }
+    }
+
     nonisolated static func matches(_ incoming: String?, _ current: String) -> Bool {
         guard let incoming = incoming?.lowercased() else { return false }
         let current = current.lowercased()
@@ -596,16 +902,21 @@ final class AgentSession {
 
     private func handleChat(_ p: JSON) {
         guard Self.matches(p["sessionKey"]?.string, sessionKey) else { return }
-        guard let runId = p["runId"]?.text else { return }
+        guard let runId = p["runId"]?.text, !stoppedRuns.contains(runId), !holdIfUnknown("chat", p, runId: runId) else { return }
         switch p["state"]?.string {
         case "status":
-            if activeRunId == nil { activeRunId = runId }
+            // Another run in the session doesn't take over from the message waiting for a reply.
+            guard !finalizedRuns.contains(runId), ownRunId == nil || sentRuns.contains(runId) else { return }
+            let switched = activeRunId != runId
+            activeRunId = runId
             if progress.startedAt == nil { progress.startedAt = Date() }
             progress.phase = Self.phaseText(p["phase"]?.string, retry: p["retry"])
-            if activity != .streaming {
+            if switched || activity != .streaming {
                 activity = .thinking(phase: progress.headline)
             }
+            if p["phase"]?.string != "waiting_for_state" { watchStartup(runId) }
         case "delta":
+            guard !finalizedRuns.contains(runId) else { return }
             activeRunId = runId
             let delta = p["deltaText"]?.string ?? ""
             let snapshot = p["message"].flatMap(MessageText.extract)
@@ -618,13 +929,14 @@ final class AgentSession {
                 else { item.text += delta }
                 if !snapshotImages.isEmpty { item.images = Self.uniqueImages(item.images + snapshotImages) }
             }
+            if delta.nonEmpty != nil || snapshot?.nonEmpty != nil || !snapshotImages.isEmpty { noteOutput(runId) }
             if isUserLooking() { markSeen(runId: runId) }
             let wasStreaming = activity == .streaming
             activity = .streaming
             if !wasStreaming { onAssistantOutput?() }
         case "final":
             let alreadyFinal = finalizedRuns.contains(runId)
-            rememberFinal(runId)
+            finalizedRuns.insert(runId)
             let hadItem = items.contains { $0.role == .assistant && $0.runId == runId }
             let finalText = p["message"].flatMap { $0["openclawDisplayContent"].flatMap(MessageText.extract) ?? MessageText.extract($0) }
             let finalImages = p["message"].map { MessageText.images($0["openclawDisplayContent"] ?? .null) + MessageText.images($0) } ?? []
@@ -633,7 +945,7 @@ final class AgentSession {
             if !hadItem, finalImages.isEmpty, let finalText,
                let latest = items.last(where: { $0.role == .assistant }), latest.text.trimmed == finalText.trimmed {
                 Log.info("Ignoring duplicate final for run \(runId)")
-                finishRun(runId)
+                endRun(runId)
                 return
             }
             upsertAssistant(runId: runId) { item in
@@ -642,7 +954,7 @@ final class AgentSession {
                 item.isStreaming = false
             }
             removeEmptyAssistant(runId: runId)
-            finishRun(runId)
+            endRun(runId)
             let visible = items.contains { $0.role == .assistant && $0.runId == runId }
             if visible, !alreadyFinal {
                 onAssistantOutput?()
@@ -660,16 +972,14 @@ final class AgentSession {
             refreshUsage()
             refreshSessionSettings()
         case "aborted":
-            upsertAssistant(runId: runId) { $0.isStreaming = false }
-            removeEmptyAssistant(runId: runId)
-            finishRun(runId)
-            showToast("Stopped")
+            finalizedRuns.insert(runId)
+            closeReply(runId: runId)
+            if endRun(runId) { showToast("Stopped") }
         case "error":
-            upsertAssistant(runId: runId) { $0.isStreaming = false }
-            removeEmptyAssistant(runId: runId)
-            finishRun(runId)
+            closeReply(runId: runId)
+            endRun(runId)
             guard !finalizedRuns.contains(runId) else { return }
-            rememberFinal(runId)
+            finalizedRuns.insert(runId)
             appendError(p["errorMessage"]?.text ?? "The agent hit an error.")
             raiseAttention(.error, runId: runId)
         default:
@@ -677,12 +987,52 @@ final class AgentSession {
         }
     }
 
-    private func finishRun(_ runId: String) {
-        if activeRunId == nil || activeRunId == runId {
-            activeRunId = nil
-            activity = .idle
-            progress = RunProgress()
+    /// A run is over. Clears the UI if it's the one on screen; an unrelated run leaves the message
+    /// being waited on alone. Returns true if the UI went from busy to idle.
+    @discardableResult
+    private func endRun(_ runId: String) -> Bool {
+        let wasSent = sentRuns.remove(runId) != nil
+        let wasActive = activeRunId == runId
+        if startupWait?.runId == runId { cancelStartupWait() }
+        if ownRunId == runId {
+            ownRunId = nil
+            // An earlier message can still be replying; anything else was only passing through.
+            if !wasActive, let activeRunId, sentRuns.contains(activeRunId) { return false }
+            return goIdle()
         }
+        guard let ownRunId else {
+            return wasActive || activeRunId == nil ? goIdle() : false
+        }
+        let isUnanswered = sending.contains { $0.idempotencyKey == ownRunId }
+        if wasActive {
+            // The newest message is still ahead: keep waiting for it. If it was queued behind this
+            // run, its own events bring the UI back.
+            if wasSent, !isUnanswered { return goIdle() }
+            activeRunId = isUnanswered ? nil : ownRunId
+            activity = .thinking(phase: progress.headline)
+        }
+        watchStartup(ownRunId)
+        return false
+    }
+
+    @discardableResult
+    private func goIdle() -> Bool {
+        let wasBusy = activity.isBusy && activity != .compacting
+        activeRunId = nil
+        ownRunId = nil
+        cancelStartupWait()
+        progress = RunProgress()
+        // Compaction isn't a run; it reports its own end.
+        if activity != .compacting { activity = .idle }
+        return wasBusy
+    }
+
+    /// Ends a reply's bubble, keeping whatever text it has.
+    private func closeReply(runId: String) {
+        for index in items.indices where items[index].role == .assistant && items[index].runId == runId {
+            items[index].isStreaming = false
+        }
+        removeEmptyAssistant(runId: runId)
     }
 
     // MARK: Live progress
@@ -693,22 +1043,33 @@ final class AgentSession {
             guard Self.matches(key, sessionKey) else { return }
         } else {
             // Unscoped events: only follow the run this session is showing.
-            guard let runId = p["runId"]?.string, runId == activeRunId else { return }
+            guard let runId = p["runId"]?.string, runId == activeRunId || runId == ownRunId else { return }
         }
-        guard let runId = p["runId"]?.text else { return }
+        guard let runId = p["runId"]?.text, !stoppedRuns.contains(runId), !holdIfUnknown("agent", p, runId: runId) else { return }
         let data = p["data"] ?? .null
         let phase = data["phase"]?.string
 
         switch p["stream"]?.string {
         case "lifecycle":
             if phase == "start" {
-                if activeRunId != runId { progress = RunProgress(startedAt: Date()) }
+                guard !finalizedRuns.contains(runId), ownRunId == nil || sentRuns.contains(runId) else { return }
+                if activeRunId != runId, runId != ownRunId || !progress.isEmpty { progress = RunProgress(startedAt: Date()) }
                 activeRunId = runId
                 if activity == .idle { activity = .thinking(phase: nil) }
+                watchStartup(runId)
             } else if phase == "end" || phase == "error" {
                 progress.finishAll()
             }
             return
+        case let stream? where stream != "error":
+            guard !finalizedRuns.contains(runId) else { return }
+            // Any other stream (tools, plan, reasoning, compaction) means the run is alive.
+            if data["kind"]?.string != "preamble" || data["progressText"]?.text != nil { noteOutput(runId) }
+        default:
+            return
+        }
+
+        switch p["stream"]?.string {
         case "item":
             if data["kind"]?.string == "preamble" {
                 if let text = data["progressText"]?.text {
@@ -879,7 +1240,7 @@ final class AgentSession {
         return true
     }
 
-    private func handleApprovalRequested(_ p: JSON) {
+    private func handleApprovalRequested(_ p: JSON, isPlugin: Bool) {
         guard let id = p["id"]?.text ?? p["approvalId"]?.text else { return }
         let request = p["request"] ?? p
         let command = request["command"]?.text
@@ -892,9 +1253,17 @@ final class AgentSession {
         let approval = PendingApproval(
             id: id, title: title, detail: detail,
             decisions: decisions?.isEmpty == false ? decisions! : ["allow-once", "allow-always", "deny"],
-            expiresAt: expires)
+            expiresAt: expires,
+            sessionKey: request["sessionKey"]?.text ?? p["sessionKey"]?.text,
+            runId: request["runId"]?.text ?? p["runId"]?.text,
+            isPlugin: isPlugin)
+        if let runId = approval.runId, stoppedRuns.contains(runId) {
+            deny(approval)
+            return
+        }
         approvals.removeAll { $0.id == id }
         approvals.append(approval)
+        updateStartupWait()
         raiseAttention(.needsInput)
     }
 
@@ -906,8 +1275,8 @@ final class AgentSession {
         onAttention?(reason)
     }
 
-    private func appendError(_ message: String) {
-        items.append(ChatItem(id: UUID().uuidString, role: .error, text: message))
+    private func appendError(_ message: String, runId: String? = nil) {
+        items.append(ChatItem(id: UUID().uuidString, role: .error, text: message, runId: runId))
     }
 
     func showToast(_ message: String) {

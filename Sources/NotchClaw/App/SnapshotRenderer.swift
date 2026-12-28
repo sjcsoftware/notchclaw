@@ -500,6 +500,65 @@ enum DebugHooks {
             model.checkForUpdates()
             return
         }
+        if let log = ProcessInfo.processInfo.environment["NOTCHCLAW_RESTART_TEST"] {
+            // Restarts once, writing each launch's process id to the file, then quits.
+            let launches = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
+            try? (launches + "\(ProcessInfo.processInfo.processIdentifier)\n").write(toFile: log, atomically: true, encoding: .utf8)
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if launches.isEmpty { try? AppRelaunch.now() } else { NSApp.terminate(nil) }
+            }
+            return
+        }
+        if ProcessInfo.processInfo.environment["NOTCHCLAW_STOP_TEST"] != nil {
+            // Stops runs in every state against the mock gateway. Set NOTCHCLAW_STARTUP_LIMIT to a few
+            // seconds; at "KILL THE GATEWAY" and "START THE GATEWAY", do that.
+            Task {
+                let s = model.session
+                @MainActor func report(_ tag: String) {
+                    print("\(tag): activity=\(s.activity) toast=\(s.toast ?? "-") items=\(s.items.suffix(3).map { "\($0.role):\($0.text.prefix(24))" })")
+                    fflush(stdout)
+                }
+                @MainActor func waitUntil(_ what: String, _ done: () -> Bool) async {
+                    for _ in 0..<150 where !done() { try? await Task.sleep(for: .milliseconds(100)) }
+                    if !done() { print("TIMEOUT \(what)"); fflush(stdout); exit(1) }
+                }
+                await waitUntil("connected") { model.gateway.state.isConnected && s.historyLoaded }
+
+                s.send("never-start")
+                await waitUntil("waking") { s.activity == .thinking(phase: "Waking the model") }
+                s.abort()
+                report("STOP WAKING")
+
+                s.send("hello")
+                await waitUntil("streaming") { s.activity == .streaming }
+                s.abort()
+                report("STOP STREAMING")
+                try? await Task.sleep(for: .seconds(1.5))
+                report("1.5s LATER")
+
+                s.send("hello again")
+                await waitUntil("reply") { s.activity == .idle }
+                report("NEXT MESSAGE")
+
+                s.send("never-start")
+                await waitUntil("startup limit") { s.activity == .idle }
+                report("STARTUP LIMIT")
+
+                s.send("never-start")
+                await waitUntil("waking") { s.activity == .thinking(phase: "Waking the model") }
+                print("KILL THE GATEWAY"); fflush(stdout)
+                await waitUntil("offline") { !model.gateway.state.isConnected }
+                s.abort()
+                report("STOP OFFLINE")
+                print("START THE GATEWAY"); fflush(stdout)
+                await waitUntil("reconnected") { model.gateway.state.isConnected }
+                try? await Task.sleep(for: .seconds(1.5))
+                report("RECONNECTED")
+                exit(0)
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["NOTCHCLAW_HISTORY_TEST"] != nil {
             // Pages back through a long transcript, first via the model, then via the real UI.
             Task {
@@ -700,7 +759,8 @@ enum DebugHooks {
         if let png = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_PNG"] {
             // Renders Settings › Screen offscreen (no window on screen) to a PNG.
             Task {
-                model.settingsTab = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "updates" ? .updates : .screen
+                model.settingsTab = ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "updates" ? .updates
+                    : ProcessInfo.processInfo.environment["NOTCHCLAW_SETTINGS_TAB"] == "gateway" ? .gateway : .screen
                 try? await Task.sleep(for: .seconds(3))
                 let view = NSHostingView(rootView: SettingsView(app: model))
                 view.frame = NSRect(x: 0, y: 0, width: 520, height: 820)

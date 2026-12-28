@@ -7,6 +7,15 @@ struct SettingsView: View {
     let app: AppModel
 
     var body: some View {
+        VStack(spacing: 0) {
+            tabs
+            Divider()
+            AppControls(updater: app.updater)
+        }
+        .frame(width: 520)
+    }
+
+    private var tabs: some View {
         TabView(selection: Binding(get: { app.settingsTab }, set: { app.settingsTab = $0 })) {
             GatewaySettings(app: app)
                 .tabItem { Label("Gateway", systemImage: "network") }
@@ -27,8 +36,40 @@ struct SettingsView: View {
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
                 .tag(AppModel.SettingsTab.updates)
         }
-        .frame(width: 520)
         .frame(minHeight: 430)
+    }
+}
+
+/// Restart and Quit, under every tab: NotchClaw has no Dock icon, and its menu bar icon can be hidden.
+private struct AppControls: View {
+    let updater: Updater
+    @State private var restartError: String?
+
+    var body: some View {
+        HStack {
+            if let restartError {
+                Text(restartError).font(.callout).foregroundStyle(.red).lineLimit(2)
+            }
+            Spacer()
+            Button("Restart NotchClaw") {
+                do { try AppRelaunch.now() }
+                catch { restartError = "Couldn't restart: \(error.localizedDescription)" }
+            }
+            .help("Quit NotchClaw and open it again")
+            Button("Quit NotchClaw") { NSApp.terminate(nil) }
+                .help("Quit NotchClaw. Open it from Applications to use it again.")
+        }
+        .disabled(isReplacingApp)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    /// Quitting while an update swaps the app bundle could leave it half installed.
+    private var isReplacingApp: Bool {
+        switch updater.phase {
+        case .installing, .relaunching: return true
+        default: return false
+        }
     }
 }
 

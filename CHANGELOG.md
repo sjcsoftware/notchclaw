@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4
+- **Restart and Quit buttons in Settings**, at the bottom of every tab.
+- Fix: the **Stop** button (and saying "stop") did nothing when the model or the gateway couldn't be reached. Stop now works immediately, in every state: while the model is waking, while the screen is being read or the message is being sent, mid-reply (the text so far stays), and while offline. It also denies the session's pending approval prompts. Nothing a stopped run sends later brings it back, and a stop made offline is passed on to the gateway after reconnecting.
+- Fix: the chat could stay on "Waking the model" forever. A run that shows no sign of life for 2 minutes now ends with an error, so you can try again. Time spent waiting for your approval doesn't count, and long tool runs aren't affected.
+- Fix: a reply that finished while NotchClaw was disconnected left the chat stuck as busy. Reconnecting now picks up the finished reply.
+- Fix: answering a plugin's approval prompt now uses the gateway's plugin approval method.
+
 ## 1.0.3
 - **New app icon.** A coral lobster claw reaching down out of the MacBook notch, on an indigo-to-violet background. It's drawn by `scripts/make-icon.swift` at every size, with glows scaled so the small Dock and menu sizes stay crisp.
 

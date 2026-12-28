@@ -10,6 +10,11 @@
 //                         $MOCK_OUT/approve-device and $MOCK_OUT/approve-surface)
 //   A chat.send containing "agent-look" makes the mock ask the node for screen.snapshot, like an agent tool call.
 
+// Stopping and unreachable models:
+//   A chat.send containing "never-start" sends starting_model and then nothing, like a model that can't be reached.
+//   MOCK_ACK_DELAY=<ms>   answer chat.send that much later (to press Stop before the run id is known)
+//   chat.abort answers ok but keeps streaming and sends no aborted event, so clients must stop by themselves.
+
 import { WebSocketServer } from 'ws';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -22,7 +27,7 @@ const v = (name, data) => { const f = ajv.getSchema(`p#/definitions/${name}`); i
 const methodSchema = { connect: 'ConnectParams', 'chat.send': 'ChatSendParams', 'chat.history': 'ChatHistoryParams', 'chat.abort': 'ChatAbortParams',
   'sessions.patch': 'SessionsPatchParams', 'sessions.compact': 'SessionsCompactParams', 'sessions.reset': 'SessionsResetParams',
   'sessions.describe': 'SessionsDescribeParams', 'sessions.messages.subscribe': 'SessionsMessagesSubscribeParams', 'models.list': 'ModelsListParams',
-  'exec.approval.resolve': 'ExecApprovalResolveParams', 'artifacts.download': 'ArtifactsDownloadParams', 'sessions.list': 'SessionsListParams', 'sessions.create': 'SessionsCreateParams', 'sessions.messages.unsubscribe': 'SessionsMessagesUnsubscribeParams' };
+  'exec.approval.resolve': 'ExecApprovalResolveParams', 'plugin.approval.resolve': 'PluginApprovalResolveParams', 'artifacts.download': 'ArtifactsDownloadParams', 'sessions.list': 'SessionsListParams', 'sessions.create': 'SessionsCreateParams', 'sessions.messages.unsubscribe': 'SessionsMessagesUnsubscribeParams' };
 Object.assign(methodSchema, { 'node.pluginTools.update': 'NodePluginToolsUpdateParams', 'node.skills.update': 'NodeSkillsUpdateParams',
   'node.invoke.result': 'NodeInvokeResultParams', 'node.list': 'NodeListParams', 'node.pair.list': 'NodePairListParams',
   'node.pair.approve': 'NodePairApproveParams', 'device.pair.list': 'DevicePairListParams', 'device.pair.approve': 'DevicePairApproveParams' });
@@ -160,7 +165,7 @@ wss.on('connection', (ws) => {
       case 'usage.status': return res(f.id, true, { updatedAt: Date.now(), providers: [{ provider: 'openai', displayName: 'Codex', plan: 'plus', windows: [{ label: '5h', usedPercent: 37, resetAt: Date.now() + 3600e3 }, { label: 'Week', usedPercent: 64 }] }] });
       case 'chat.send': {
         const runId = 'run-' + seq;
-        res(f.id, true, { runId, status: 'started' });
+        setTimeout(() => res(f.id, true, { runId, status: 'started' }), Number(process.env.MOCK_ACK_DELAY || 0));
         console.log('  message starts with instruction:', f.params.message.startsWith('<notchclaw-format>'));
         const atts = f.params.attachments || [];
         console.log(`  attachments=${atts.length} screenBlock=${f.params.message.startsWith('<notchclaw-screen')} userText=${JSON.stringify(f.params.message.split('</notchclaw-format>').pop().trim().slice(0, 80))}`);
@@ -184,6 +189,7 @@ wss.on('connection', (ws) => {
           agent(3300, 'tool', { phase: 'result', name: 'exec', toolCallId: 't2' });
         }
         setTimeout(() => event('chat', { runId, sessionKey: sk, seq: rs++, state: 'status', phase: 'starting_model' }), 100);
+        if (f.params.message.includes('never-start')) return;
         setTimeout(() => event('chat', { runId, sessionKey: sk, seq: rs++, state: 'delta', deltaText: '## Hi', message: { role: 'assistant', content: [{ type: 'text', text: '## Hi' }] } }), 600 + lag);
         setTimeout(() => event('chat', { runId, sessionKey: sk, seq: rs++, state: 'delta', deltaText: ' there\n\n- one\n- two' }), 900 + lag);
         setTimeout(() => event('chat', { runId, sessionKey: sk, seq: rs++, state: 'final', message: { role: 'assistant', content: [{ type: 'text', text: '## Hi there\n\n- one\n- two' }, { type: 'image', artifactId: 'art_1', mimeType: 'image/png', width: 1, height: 1 }] } }), 1200 + lag);

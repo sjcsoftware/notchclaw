@@ -47,6 +47,7 @@ Sources/NotchClaw/
 
 - **Handshake.** NotchClaw waits for `connect.challenge` and signs the challenge-bound payload with a per-install Ed25519 key. It then sends `connect` as an `operator` with `operator.read`, `operator.write`, and `operator.approvals`, and stores the device token the gateway issues.
 - **Streaming.** It subscribes with `sessions.messages.subscribe` and renders `chat` events (`delta`, `final`, `error`), restoring history with `chat.history`.
+- **Stopping.** `AgentSession.abort()` ends everything locally first, then sends `chat.abort` without a run id (the gateway aborts the session's active and queued runs). Stopped run ids are remembered and their later events dropped. Aborts that can't get through are retried by run id after reconnecting. A run with no output for `AgentSession.startupTimeLimit` ends the same way, with an error.
 - **Controls** call `sessions.patch` (model, `thinkingLevel`), `sessions.compact`, `sessions.reset`, `chat.abort`, `exec.approval.resolve`, `usage.status`, and `artifacts.download`.
 - **Liveness.** A tick and ping watchdog, `NWPathMonitor`, and wake notifications trigger an immediate reconnect, with exponential backoff (up to 10 s) otherwise.
 - **Visual intelligence** has two paths, both behind **Settings › Screen** (on by default):
@@ -84,6 +85,8 @@ In-app updates (`App/Updater.swift`) read GitHub's `releases/latest` for `sjcsof
 The updater installs only if the release's version is newer than the running app's. It also requires the **zip** (the DMG is for manual installs) and a checksum (GitHub's asset digest or the `.zip.sha256` file). The unpacked app has to pass `codesign --verify --strict` and carry the same bundle ID and version as the tag. If the zip is missing, the update fails with a "try again in a few minutes" message, so upload it together with the DMG.
 
 To test visual intelligence without a real agent, start the mock gateway with `MOCK_OUT=<dir> MOCK_NODE_PAIRING=1`. It validates node requests against the protocol schema, simulates both approvals, saves every screenshot it receives to `<dir>`, and asks the node for `screen.snapshot` when a message contains `agent-look`. In DEBUG builds, `NOTCHCLAW_HEADLESS=1` hides the notch and windows, and `NOTCHCLAW_SUPPORT_DIR=<dir>` keeps test credentials away from the installed app's. Use both whenever you run a debug build next to your everyday NotchClaw.
+
+To test stopping, run a debug build with `NOTCHCLAW_STOP_TEST=1 NOTCHCLAW_STARTUP_LIMIT=4` against the mock gateway, and kill and restart the mock when it says so. A message containing `never-start` makes the mock behave like an unreachable model, and `MOCK_ACK_DELAY=<ms>` delays the `chat.send` answer.
 
 To test an update locally without publishing anything, run a debug build bundled as an older version with `NOTCHCLAW_UPDATE_TEST=1` and `NOTCHCLAW_UPDATE_FEED=<url of a releases/latest-shaped JSON>`. Both are DEBUG-only.
 

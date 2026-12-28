@@ -125,7 +125,7 @@ open dist/NotchClaw.app
 
 ## Set up
 
-NotchClaw opens **Settings** on first launch. You can reopen it any time with <kbd>⌘ ,</kbd>, from the gear on the notch, or from the menu bar icon.
+NotchClaw opens **Settings** on first launch. You can reopen it any time with <kbd>⌘ ,</kbd>, from the gear on the notch, or from the menu bar icon. **Restart NotchClaw** and **Quit NotchClaw** are at the bottom of the window.
 
 > The setup is the same as setting up any new machine on your OpenClaw gateway.
 

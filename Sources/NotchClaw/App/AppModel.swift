@@ -27,7 +27,13 @@ final class AppModel {
     init() {
         settings = AppSettings()
         gateway = GatewayClient()
-        session = AgentSession(gateway: gateway, settings: settings)
+        var startupLimit = AgentSession.startupTimeLimit
+        #if DEBUG
+        if let seconds = ProcessInfo.processInfo.environment["NOTCHCLAW_STARTUP_LIMIT"].flatMap(Double.init) {
+            startupLimit = .seconds(seconds)
+        }
+        #endif
+        session = AgentSession(gateway: gateway, settings: settings, startupLimit: startupLimit)
         voice = VoiceController()
         notch = NotchViewModel()
         updater = Updater()
