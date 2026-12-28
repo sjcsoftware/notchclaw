@@ -1357,8 +1357,16 @@ final class AgentSession {
         }
     }
 
+    /// The model's name without its provider, short enough to sit beside the notch:
+    /// "claude-sonnet-5-6" → "sonnet-5-6", "gpt-6.2-sol" → "sol-6-2". Other models keep their id.
     nonisolated static func shortModelName(_ ref: String) -> String {
-        ref.split(separator: "/").last.map(String.init) ?? ref
+        let id = ref.split(separator: "/").last.map(String.init) ?? ref
+        if let match = id.wholeMatch(of: #/(?i:claude)-(.+?)(?:-\d{8})?/#) { return String(match.1) }
+        if let match = id.wholeMatch(of: #/(?i:gpt)-(\d+(?:\.\d+)*)(?:-(.+))?/#) {
+            let version = match.1.replacing(".", with: "-")
+            return "\(match.2 ?? "gpt")-\(version)"
+        }
+        return id
     }
 }
 

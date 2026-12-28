@@ -446,7 +446,7 @@ extension AgentSession {
             UsageWindowInfo(label: "5h", usedPercent: 42, resetAt: Date().addingTimeInterval(7200)),
             UsageWindowInfo(label: "Week", usedPercent: 71, resetAt: nil),
         ])
-        sessionSettings = SessionSettings(model: "openai-codex/gpt-5.1-codex", thinkingLevel: "high",
+        sessionSettings = SessionSettings(model: "openai-codex/gpt-6.2-sol", thinkingLevel: "high",
                                           totalTokens: 52_000, contextTokens: 200_000)
         items = [ChatItem(id: "0", role: .assistant, text: "Ready.")]
     }

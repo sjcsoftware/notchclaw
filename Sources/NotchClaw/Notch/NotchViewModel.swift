@@ -31,7 +31,7 @@ struct NotchGeometry: Equatable {
 }
 
 enum NotchLayout {
-    static let homeWidth: CGFloat = 600
+    static let homeWidth: CGFloat = 620
     static let headerTopPadding: CGFloat = 10
     static let baseExpandedWidth: CGFloat = 620
     static let minExpandedHeight: CGFloat = 150
@@ -42,6 +42,8 @@ enum NotchLayout {
     static let contentInset: CGFloat = openCorners.top + 26
     /// Extra inset for the header row, which sits closest to the curved top corners.
     static let headerInset: CGFloat = 6
+    /// Space between the header's contents and each side of the notch.
+    static let notchClearance: CGFloat = 6
 }
 
 /// UI state for the notch overlay.

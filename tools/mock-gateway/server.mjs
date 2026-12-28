@@ -50,7 +50,7 @@ const invokeNode = (params) => {
   node.ws.send(JSON.stringify({ type: 'event', event: 'node.invoke.request', payload }));
 };
 const apiKey = !!process.env.MOCK_API_KEY;
-const model = apiKey ? { model: 'claude-sonnet-5-5', modelProvider: 'anthropic' } : { model: 'gpt-5.1-codex', modelProvider: 'openai-codex' };
+const model = apiKey ? { model: 'claude-sonnet-5-6', modelProvider: 'anthropic' } : { model: 'gpt-6.2-sol', modelProvider: 'openai-codex' };
 let usageReads = 0;
 const sessions = [{ key: 'agent:main:main', kind: 'direct', updatedAt: Date.now() - 60000 }];
 const wss = new WebSocketServer({ port });
@@ -167,7 +167,7 @@ wss.on('connection', (ws) => {
         }
         return res(f.id, true, { messages: [{ role: 'user', content: [{ type: 'text', text: '<notchclaw-format>x</notchclaw-format>\n\nold question' }] }, { role: 'assistant', content: [{ type: 'text', text: 'old **answer**' }] }], sessionInfo: { ...model, thinkingLevel: 'medium', totalTokens: 1000, contextTokens: 200000 } });
       case 'sessions.describe': return res(f.id, true, { session: { key: 'agent:main:main', ...model, thinkingLevel: 'medium' } });
-      case 'models.list': return res(f.id, true, { models: [{ id: 'gpt-5.1-codex', name: 'GPT-5.1 Codex', provider: 'openai-codex' }, { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic' }] });
+      case 'models.list': return res(f.id, true, { models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', provider: 'openai-codex' }, { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', provider: 'anthropic' }] });
       case 'models.authStatus': return res(f.id, true, { ts: Date.now(), providers: [
         { provider: 'openai', displayName: 'OpenAI', status: 'ok', profiles: [{ profileId: 'openai:me', type: 'oauth', status: 'ok' }] },
         ...(apiKey ? [{ provider: 'anthropic', displayName: 'Anthropic', status: 'static', profiles: [], apiKey: { source: 'env', envVar: 'ANTHROPIC_API_KEY' } }] : []) ] });
@@ -175,7 +175,7 @@ wss.on('connection', (ws) => {
         // The first answer is unfinished, like a gateway that's still adding up transcripts.
         const { startDate, endDate } = f.params, first = usageReads++ === 0;
         const row = (date, provider, model, cost) => ({ date, provider, model, tokens: 1000, cost, count: 1 });
-        const modelDaily = [row(endDate, 'openai', 'gpt-5.1-codex', 99), ...(apiKey && !first ? [row(startDate, 'anthropic', 'claude-sonnet-5-5', 3.5), row(endDate, 'anthropic', 'claude-sonnet-5-5', 0.71)] : [])];
+        const modelDaily = [row(endDate, 'openai', 'gpt-6.2-sol', 99), ...(apiKey && !first ? [row(startDate, 'anthropic', 'claude-sonnet-5-6', 3.5), row(endDate, 'anthropic', 'claude-sonnet-5-6', 0.71)] : [])];
         return res(f.id, true, { updatedAt: Date.now(), startDate, endDate, sessions: [], totals: {}, aggregates: { modelDaily, byProvider: [] }, cacheStatus: { status: first ? 'refreshing' : 'fresh' } });
       }
       case 'usage.status': return res(f.id, true, { updatedAt: Date.now(), providers: [{ provider: 'openai', displayName: 'Codex', plan: 'plus', windows: [{ label: '5h', usedPercent: 37, resetAt: Date.now() + 3600e3 }, { label: 'Week', usedPercent: 64 }] }] });

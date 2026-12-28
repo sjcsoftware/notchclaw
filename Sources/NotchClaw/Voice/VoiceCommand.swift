@@ -63,7 +63,10 @@ enum VoiceCommand: Equatable {
         guard !q.isEmpty else { return nil }
         var best: (ModelOption, Int)?
         for model in models {
-            let candidates = [normalize(model.id), normalize(model.name), normalize(AgentSession.shortModelName(model.id))]
+            let candidates = [
+                model.id, model.id.split(separator: "/").last.map(String.init) ?? model.id,
+                model.name, AgentSession.shortModelName(model.id),
+            ].map(normalize)
             var score = 0
             for c in candidates {
                 if c == q { score = max(score, 100) }

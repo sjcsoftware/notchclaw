@@ -115,6 +115,21 @@ struct VoiceCommandTests {
         ]
         #expect(VoiceCommand.matchModel("sonnet", in: models)?.provider == "anthropic")
         #expect(VoiceCommand.matchModel("gpt five point one codex", in: models)?.provider == "openai-codex")
+        let sol = [ModelOption(id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai"),
+                   ModelOption(id: "openai/gpt-6.2-sol", name: "GPT-6.2 Sol", provider: "openai")]
+        #expect(VoiceCommand.matchModel("sol six point two", in: sol)?.id == "openai/gpt-6.2-sol")
+        #expect(VoiceCommand.matchModel("gpt 6.2 sol", in: sol)?.id == "openai/gpt-6.2-sol")
+    }
+
+    @Test(arguments: [
+        ("anthropic/claude-sonnet-5-6", "sonnet-5-6"), ("claude-opus-5-6", "opus-5-6"), ("anthropic/claude-opus-5", "opus-5"),
+        ("anthropic/claude-haiku-4-5-20251001", "haiku-4-5"), ("openrouter/anthropic/claude-sonnet-5-6", "sonnet-5-6"),
+        ("openai/gpt-6.2-sol", "sol-6-2"), ("openai/gpt-6-luna", "luna-6"), ("gpt-5.3-codex-spark", "codex-spark-5-3"),
+        ("openai/gpt-5.5", "gpt-5-5"), ("openai/gpt-daybreak-blue-latest", "gpt-daybreak-blue-latest"),
+        ("google/gemini-3-pro", "gemini-3-pro"), ("o3", "o3"),
+    ])
+    func testShortModelNames(ref: String, short: String) {
+        #expect(AgentSession.shortModelName(ref) == short)
     }
 }
 

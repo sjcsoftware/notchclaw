@@ -58,34 +58,46 @@ struct NotchHeader: View {
     var showsBack = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if showsBack {
-                Button {
-                    app.notch.page = .home
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(.white.opacity(0.08)))
-                        .contentShape(Circle())
+        // Equal halves on both sides of the notch, so nothing slides underneath it.
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if showsBack { backButton }
+                // The model matters more than the name when there isn't room for both.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(app.settings.resolvedName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        ModelTag(app: app)
+                    }
+                    .fixedSize()
+                    ModelTag(app: app)
                 }
-                .buttonStyle(.plain)
-                .help("Back to \(app.settings.resolvedName)")
-                .accessibilityLabel("Back")
             }
-            Text(app.settings.resolvedName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .layoutPriority(1)
-            ModelTag(app: app)
-            Spacer(minLength: app.notch.geometry.notchWidth + 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: app.notch.geometry.notchWidth + NotchLayout.notchClearance * 2)
             UsageCluster(app: app)
                 .fixedSize()
-                .layoutPriority(2)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: 26)
+    }
+
+    private var backButton: some View {
+        Button {
+            app.notch.page = .home
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(.white.opacity(0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Back to \(app.settings.resolvedName)")
+        .accessibilityLabel("Back")
     }
 }
 

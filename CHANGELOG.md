@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+- **Shorter model names.** Claude models show as `sonnet-5-6` or `opus-5-6`, and GPT models as `sol-6-2`. You can say them that way too: "switch model to sol 6.2".
+- Fix: a long model name slid under the Mac's notch. Each side of the header now stays on its own side. When the agent's name and the model don't both fit, as in the chat, only the model is shown.
+
 ## 1.1.0
 - **API spend in the notch.** When the session's model runs on an API key (Claude, for example), the top right shows what you've spent instead of the Codex meter. Click it to choose **Today**, **Last 7 days**, or **This month**, and to see the split by provider if you use more than one. The choice is also in **Settings › Notch**.
   - The amount covers all agents and channels on your gateway. OpenClaw estimates it from tokens and list prices, so it isn't an invoice. Providers you use through a subscription login are never counted as money.
